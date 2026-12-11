@@ -10,9 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 
-# Personal project notes and Claude settings
-CLAUDE.md
-.claude
+# Personal project notes
+/local/
 dist-ssr
 *.local
 

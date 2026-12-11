@@ -1,8 +1,8 @@
-# Tenax
+# Project 06 - Tenax
 
-Personal Project 06
+Duration: 16 - 23 November 2026
 
-Completed: 23 November 2026
+Source code: [github.com/Asorajx/tenax](https://github.com/Asorajx/tenax)
 
 ## 1. Overview
 
@@ -12,9 +12,9 @@ It explains what was detected, why it matters, and what to do next. It does not 
 
 ### 1.1 Problem
 
-Security checks are spread across many websites, built-in Windows pages, and command-line tools. Their results are often technical, and some tools give scores or "safe" verdicts that hide how limited the check really is.
+Checking a password, a link, an email, a certificate and the security settings of a Windows PC involves several different places, such as Windows Security pages, websites and command-line tools. Each reports its results in its own format and level of detail.
 
-This makes it harder for ordinary users to understand what a result means and what action to take.
+Where a check gives a single score or a "safe" verdict, it does not show what the check could not see.
 
 ### 1.2 Solution
 
@@ -32,52 +32,71 @@ Checks run on the device wherever possible, and each tool states what leaves the
 - Read Windows settings without changing them
 - Feel like a productivity tool, not conventional antivirus software
 
-### 1.4 Features
+### 1.4 Key Features
 
 | Feature | Description |
 |---|---|
-| Password Strength | Shows how difficult a password is to guess and how to make it stronger. |
-| Breached Passwords | Checks whether a password appears in known data breaches by sharing only a small part of its digital fingerprint. |
-| URL Checker | Inspects a link for signs of phishing without opening it. |
-| QR Code Checker | Reads a QR code from an image and checks what it holds before it is scanned. |
-| Email Scam Checker | Reviews an email's text for common scam indicators. |
-| Email Headers | Reads SPF, DKIM, DMARC, and routing information from raw headers. |
-| DNS Lookup | Queries DNS records for a domain. |
-| IP Information | Shows what kind of address an IP address is, and optionally who runs it. |
-| TLS Certificate | Checks a site's certificate and explains what is wrong with it, if anything. |
-| Windows Security | Reads antivirus, firewall, Windows Update, Secure Boot, TPM, drive encryption, User Account Control, remote access, and automatic sign-in settings without changing them. |
-| Findings Layout | Shows every result as a card with the same structure and expandable technical details. |
-| Network Access Switch | Keeps network access off until the user turns it on, so connected tools cannot go online by themselves. |
-| Themes and Navigation | Provides light, dark, and system themes, floating navigation grouped by workspace, keyboard shortcuts, and a responsive layout. |
-| Privacy Note | Shows what leaves the device on every tool. |
+| Password Tools | Estimates how hard a password is to guess, and checks whether it appears in known data breaches. |
+| Scam & Phishing Checks | Inspects links, QR codes, email text and email headers for signs of scams, without opening anything. |
+| Network Tools | Looks up DNS records, IP address details and TLS certificates. |
+| Windows Security Check | Reads the main Windows security settings without changing them or needing administrator rights. |
+| Plain-Language Findings | Every result says what was found, why it matters and what to do, with technical details on request. |
+| Network Access Switch | Network access stays off until the user turns it on. |
+| Privacy Notes | Every tool states what leaves the device when it runs. |
 
 ## 2. Scope
-
-### 2.1 In Scope
-
-- Ten security tools across four areas
-- A read-only Windows security check that needs no administrator rights
-- A consistent findings layout with a plain-language explanation and a recommended action
-- A privacy statement and a limits statement for every tool
-- Light, dark, and system themes
-- Keyboard shortcuts and keyboard navigation
-- A Windows installer published through GitHub Releases
-- Automated checks that run on every push
-
-### 2.2 Out of Scope
 
 The current implementation does not provide:
 
 - Security scores or claims that anything is safe
 - Changes to Windows settings
-- Accounts, cloud storage, or a database (the theme is the only saved setting)
+- Accounts, cloud storage, or a database (only the theme and the log view are saved)
 - Platforms other than Windows
 - A screen lock check
 - Checks of certificate revocation or website reputation
 
-## 3. Setup & Design
+## 3. Requirements
 
-### 3.1 Technology Stack
+### 3.1 Functional Requirements
+
+| ID | Requirement |
+|---|---|
+| FR-01 | Estimate how hard a password is to guess, and suggest how to make it stronger. |
+| FR-02 | Check whether a password appears in known data breaches by sending only the first 5 characters of its SHA-1 hash, with padded responses requested. |
+| FR-03 | Inspect a URL for signs of phishing without opening it. |
+| FR-04 | Read a QR code from a pasted or chosen image, and check what it holds without opening it. |
+| FR-05 | Refuse images over 10 MB or 40 million pixels, and limit QR decoding to 5 seconds. |
+| FR-06 | Never show a Wi-Fi password or two-factor secret found in a QR code. |
+| FR-07 | Review an email's text for common scam indicators. |
+| FR-08 | Read SPF, DKIM, DMARC and routing information from raw email headers of up to 1 MB. |
+| FR-09 | Look up the DNS records of a domain. |
+| FR-10 | Show what kind of address an IP address is, and look up its owner and location only when the user asks. |
+| FR-11 | Check a site's TLS certificate and explain what is wrong with it, if anything. |
+| FR-12 | Read antivirus, firewall, Windows Update, Secure Boot, TPM, drive encryption, User Account Control, remote access and automatic sign-in settings without changing them. |
+| FR-13 | Show "Could not check" when a Windows check fails, and keep running the other checks. |
+| FR-14 | Show a Windows Firewall that is off as a note when another firewall is active, and as a warning when none is. |
+| FR-15 | Keep network access off at start, send every outside connection through one switch, and cancel running work when it is turned off. |
+| FR-16 | Show every result as a finding with a status, what was checked, why it matters, what to do, and expandable technical details. |
+| FR-17 | Show a privacy note and a limits note on every tool. |
+| FR-18 | Keep each tool's results while switching pages, and discard them when the app closes. |
+
+### 3.2 Non-Functional Requirements
+
+| ID | Category | Requirement |
+|---|---|---|
+| NFR-01 | Privacy | Passwords are never stored or sent in plain text. |
+| NFR-02 | Privacy | No accounts, cloud storage or database. Only the theme and the log view are saved, on the device. |
+| NFR-03 | Security | QR code contents are treated as untrusted and are never opened, followed or run. |
+| NFR-04 | Security | Tauri capabilities limit which backend commands the interface can call. |
+| NFR-05 | Responsiveness | QR decoding runs in a worker, so a difficult picture cannot freeze the page. |
+| NFR-06 | Usability | Light, dark and system themes, keyboard shortcuts, keyboard navigation and a responsive layout. |
+| NFR-07 | Compatibility | Runs on Windows 10 and 11. |
+| NFR-08 | Maintainability | Windows and network code is kept apart from the code that writes findings, so findings can be tested with made-up values. |
+| NFR-09 | Maintainability | Type-checking, the build and the Rust tests run on every push and pull request. |
+
+## 4. Setup & Design
+
+### 4.1 Technology Stack
 
 | Technology | Purpose |
 |---|---|
@@ -92,7 +111,7 @@ The current implementation does not provide:
 | jsQR | Reading QR codes from images |
 | Lucide | Icons |
 
-### 3.2 System Architecture
+### 4.2 System Architecture
 
 Tenax is two programs in one window, joined by Tauri.
 
@@ -102,39 +121,21 @@ Tenax is two programs in one window, joined by Tauri.
 - The list of tools in `tools.ts` is the single source for the navigation, the Home page, the shortcuts, and each tool's privacy and limits text.
 - Tauri capabilities limit what the interface is allowed to ask the backend to do.
 
-| Area | Contains |
-|---|---|
-| `src/app` | The tool list, workspaces, theme logic, and QR image handling |
-| `src/components` | Reusable parts such as the floating navigation, tool page, and finding card |
-| `src/pages` | One file per screen |
-| `src/styles` | Colours and design tokens, layout, and component styles |
-| `src-tauri/src` | The Rust code, with one folder per tool |
-| `src-tauri/capabilities` | What the interface is allowed to ask the backend to do |
-
-### 3.3 Design Decisions
+### 4.3 Design Decisions
 
 - Network calls and Windows checks belong in Rust, not in the interface.
-- Windows logic is kept apart from the code that writes findings, so the findings can be tested with made-up values.
-- If one Windows check fails, it shows "Could not check" and the others still run. A failed check is never shown as a pass.
-- Every tool reports findings in one shape: status, the check's name, the state at a glance, what Tenax checked, why, what to do, and technical details.
-- Network access is off every time Tenax starts, and every command that connects outside the PC goes through one switch. Turning it off also stops work that is already running.
+- Every tool reports findings in one shared shape, so the interface can show any tool's results the same way.
 - Tools that need the network say so, and tools that only use it when asked ask the user first.
-- A QR code's contents are untrusted. They are never opened, followed, or run, and a Wi-Fi password or two-factor secret is never shown.
-- Image decoding runs in a worker with a time limit, so a difficult picture cannot freeze the page.
 - A collapsed, terminal-style log under the findings says what Tenax read, why, and what it found.
 - Dark theme by default, with light and system options.
-- Every page that has been opened stays loaded, so a tool keeps its results when the user switches pages. Results are not kept after the app is closed.
-- Passwords are never stored or sent in plain text.
 
-### 3.4 Running the Project
+### 4.4 Installation & Usage
 
-Tenax needs Windows 10 or 11, Node.js, Rust, and the Microsoft C++ Build Tools. WebView2 is included with Windows 11.
+To install Tenax, download `Tenax_<version>_x64-setup.exe` from the [latest release](https://github.com/Asorajx/tenax/releases/latest) and run it.
 
-Install the project dependencies with `npm install`, then run `npm run tauri dev` to start the desktop application. The first run compiles the Rust code and can take several minutes.
+To run it from source, you need Windows 10 or 11, Node.js, Rust and the Microsoft C++ Build Tools. WebView2 is included with Windows 11. Run `npm install`, then `npm run tauri dev`. The first run compiles the Rust code and can take several minutes. See [DEVELOPMENT.md](DEVELOPMENT.md) for setup details and all commands.
 
-Run the Rust tests with `cargo test` in the `src-tauri` folder.
-
-## 4. Methodology
+## 5. Methodology
 
 Tenax was built one tool at a time. Each tool follows the same steps: take an input, run the check, turn the result into findings, and show them with an explanation and a recommended action.
 
@@ -144,7 +145,23 @@ Each tool has a privacy note and a limits note, written alongside the tool rathe
 
 GitHub Actions runs type-checking, the build, and the Rust tests on Windows for every push and pull request. Releases are made by pushing a version tag, which builds the installer and attaches it to a draft release that is published by hand.
 
-## 5. Limitations & Risks
+## 6. Testing & Findings
+
+Tenax includes automated Rust tests for its tools, covering findings, parsing, and the analysis of addresses, emails, QR code contents, and DNS and IP data.
+
+The tests sit next to the code of each tool in [src-tauri/src](../src-tauri/src). See [DEVELOPMENT.md](DEVELOPMENT.md) for how to run them.
+
+GitHub Actions runs the build and the Rust tests on Windows for every push, and has passed on every run checked.
+
+The QR Code Checker was also tested in the real app with 71 generated images, covering different module sizes, awkward screenshot scaling, rotation, perspective, blur, lighting, colour, noise, JPEG compression, a logo in the middle, documents, web pages, a dark window, a 4K screenshot, and several codes in one picture. Of these, 69 were read correctly with no wrong readings. The two that were not read were a very low contrast code and a code under heavy noise. Several codes in one picture are read well up to two and mostly up to six.
+
+Files that were not images, a GIF, a WebP, truncated and corrupt images, a header claiming 4 billion pixels, and a 40000 by 1 picture each ended with a plain message. The page never froze and nothing was sent anywhere.
+
+The 0.2.1 installer was built, installed, started, and uninstalled on a Windows PC. The QR worker has not yet been tried inside the installed app.
+
+The automated tests provide repeatable checks, but they do not replace manual review on different Windows editions, such as a machine with BitLocker turned on.
+
+## 7. Limitations & Risks
 
 - Drive encryption is read from a Windows property that Microsoft does not document. On Windows 11 Home it returns no value, so the card shows "Limited" and cannot say whether the drive is protected.
 - The encrypted states for drive encryption have not been seen on a real machine.
@@ -158,25 +175,7 @@ GitHub Actions runs type-checking, the build, and the Rust tests on Windows for 
 - A Windows Firewall that is off while a security suite reports its own firewall is shown as a note. Tenax only knows what the suite reports to Windows.
 - Phone photos and printed QR codes have not been tested, because Tenax is a desktop app.
 
-## 6. Testings and Findings
-
-Tenax includes automated Rust tests for its tools, covering findings, parsing, and the analysis of addresses, emails, QR code contents, and DNS and IP data.
-
-- Run `cargo test` in the `src-tauri` folder to run the automated tests.
-- Run `cargo test -- --ignored --nocapture` to print the real readings from the current PC.
-- Run `npm run build` to type-check and build the interface.
-
-GitHub Actions runs the build and the Rust tests on Windows for every push, and has passed on every run checked.
-
-The QR Code Checker was also tested in the real app with 71 generated images, covering different module sizes, awkward screenshot scaling, rotation, perspective, blur, lighting, colour, noise, JPEG compression, a logo in the middle, documents, web pages, a dark window, a 4K screenshot, and several codes in one picture. Of these, 69 were read correctly with no wrong readings. The two that were not read were a very low contrast code and a code under heavy noise. Several codes in one picture are read well up to two and mostly up to six.
-
-Files that were not images, a GIF, a WebP, truncated and corrupt images, a header claiming 4 billion pixels, and a 40000 by 1 picture each ended with a plain message. The page never froze and nothing was sent anywhere.
-
-The 0.2.1 installer was built, installed, started, and uninstalled on a Windows PC. The QR worker has not yet been tried inside the installed app.
-
-The automated tests provide repeatable checks, but they do not replace manual review on different Windows editions, such as a machine with BitLocker turned on.
-
-## 7. Challenges
+## 8. Challenges
 
 | Challenge | How it was handled |
 |---|---|
@@ -188,12 +187,18 @@ The automated tests provide repeatable checks, but they do not replace manual re
 | A picture full of detail could freeze the page while a QR code was searched for. | Decoding runs in a worker with a size check up front and a 5 second limit. |
 | jsQR could lose codes that sit close together. | If the whole picture gives nothing, it is cut into smaller parts and each part is searched. |
 | A real progress percentage would jump and stall, because most Windows checks finish quickly and Windows Update takes longer. | The loading icon fills quickly and keeps slowing, and only the results arriving fill it completely. |
-| PowerShell blocks npm scripts on some machines. | The README explains how to use `npm.cmd` or another way around it. |
 
-## 8. Improvements
+## 9. Lessons Learned
+
+- Never let a failure look like success. Showing "Could not check" separately from a pass is more honest than hiding a failed check.
+- Test undocumented platform behaviour on real machines. Drive encryption on Windows 11 Home behaved differently from what the documentation suggested.
+- Keep large, rebuildable build output out of synced folders. Moving the Rust build files out of OneDrive fixed slow syncing and failed builds.
+- Move heavy work off the main thread and give it a time limit. Reading QR codes in a worker keeps the app responsive on difficult pictures.
+- Show progress honestly when it cannot be measured. A loading icon that slows down felt more trustworthy than a percentage that jumped and stalled.
+
+## 10. Future Improvements
 
 - **Release**
-  - Publish the v0.2.1 draft as a full release.
   - Check the QR worker inside the installed app.
 - **Windows Security**
   - Add a screen lock check.
