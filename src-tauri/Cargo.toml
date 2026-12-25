@@ -34,6 +34,9 @@ scraper = "0.29.0"
 native-tls = "0.2.18"
 x509-parser = "0.18.1"
 mail-parser = "1.1.0"
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = "1.1.11"
 
 # Microsoft's Windows API bindings. Tauri already includes these crates.
 [target.'cfg(windows)'.dependencies]
@@ -46,6 +49,10 @@ windows = { version = "0.62", features = [
     "Win32_NetworkManagement_WindowsFirewall",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Registry",

@@ -31,6 +31,41 @@ pub struct UrlReport {
     pub breakdown: Option<Breakdown>,
 }
 
+// A link found inside something else, with the same breakdown and cards as the URL Checker gives.
+#[derive(Serialize)]
+pub struct Link {
+    pub url: String,
+    pub status: Status,
+    pub host: String,
+    pub cards: Vec<String>,
+    pub breakdown: Option<Breakdown>,
+}
+
+// Checks one such link and adds its cards to the list. The number keeps the card ids apart.
+pub(crate) fn linked(url: &str, number: usize, findings: &mut Vec<Finding>) -> Link {
+    let report = analyse(url).ok();
+    let mut link = Link {
+        url: url.to_string(),
+        status: Status::Limited,
+        host: url.to_string(),
+        cards: Vec::new(),
+        breakdown: None,
+    };
+    if let Some(report) = report {
+        link.status = report.verdict.status;
+        for mut finding in report.findings {
+            finding.id = format!("link-{number}-{}", finding.id);
+            link.cards.push(finding.id.clone());
+            findings.push(finding);
+        }
+        if let Some(found) = &report.breakdown {
+            link.host = found.host.clone();
+        }
+        link.breakdown = report.breakdown;
+    }
+    link
+}
+
 #[derive(Serialize)]
 pub struct Breakdown {
     // The server a browser would connect to.

@@ -9,6 +9,7 @@ import BreachedPasswords from "./pages/BreachedPasswords";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
 import MessageChecker from "./pages/MessageChecker";
+import FileChecker from "./pages/FileChecker";
 import TlsCertificate from "./pages/TlsCertificate";
 import HomeMinimal from "./pages/HomeMinimal";
 import PasswordStrength from "./pages/PasswordStrength";
@@ -142,6 +143,7 @@ export default function App() {
     if (tool?.id === "ip-info") return <IpInformation tool={tool} />;
     if (tool?.id === "tls-check") return <TlsCertificate tool={tool} />;
     if (tool?.id === "message-check") return <MessageChecker tool={tool} onAnalyseUrl={analyseUrl} />;
+    if (tool?.id === "file-check") return <FileChecker tool={tool} onAnalyseUrl={analyseUrl} />;
     if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} active={id === page} onCheckStrength={(password) => sendTo("password-strength", password)} />;
     if (tool?.id === "password-strength") return <PasswordStrength
           tool={tool}

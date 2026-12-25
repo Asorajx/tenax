@@ -2,6 +2,7 @@ mod breached_passwords;
 mod dns_lookup;
 mod email_headers;
 mod email_scam;
+mod file_check;
 mod finding;
 #[cfg(windows)]
 mod form_history;
@@ -40,6 +41,8 @@ pub fn run() {
             breached_passwords::check_breached_password,
             dns_lookup::lookup_dns,
             message_check::check_message,
+            file_check::check_file,
+            file_check::choose_file,
             ip_info::inspect_ip,
             ip_info::lookup_ip_owner,
             ip_info::reverse_dns,

@@ -1242,7 +1242,8 @@ summary.finding-header:hover .finding-chevron {
 }
 
 /* An outline around the page while an image is held over it. */
-.qr-checker[data-dragging] {
+.qr-checker[data-dragging],
+.file-checker[data-dragging] {
   outline: 2px dashed var(--accent);
   outline-offset: var(--space-2);
   border-radius: var(--radius-md);
@@ -1697,8 +1698,46 @@ summary.finding-header:hover .finding-chevron {
    ========================= */
 
 /* Holds the picker, the start screen and the results, spaced like the page around it. */
-.qr-checker {
+.qr-checker,
+.file-checker {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+
+/* =========================
+   File Results
+   ========================= */
+
+.file-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.file-facts dt {
+  color: var(--text-muted);
+}
+
+.file-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-hash {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.file-hash code {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
 }

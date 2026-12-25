@@ -1,5 +1,6 @@
 import {
   FileBadge,
+  FileSearch,
   Globe,
   KeyRound,
   Link,
@@ -91,6 +92,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Check an email or message for scam signs and see where they are.",
         privacy: "Runs entirely on this device. The message is never saved or sent, no link in it is opened and no attachment is opened.",
         limits: "Looks for common scam signs, checks links without visiting them and reads the sender checks recorded in an email's headers without verifying them. Attachments are listed by name and type only. Outlook .msg files cannot be read.",
+        ready: true,
+      },
+      {
+        id: "file-check",
+        label: "File Checker",
+        icon: FileSearch,
+        summary: "Check what a file really is and what it could do, without opening it.",
+        privacy: "Runs entirely on this device. The file is read, never opened or run, and nothing is saved or sent.",
+        limits: "Not an antivirus. It looks for warning signs without running the file, so it cannot say that a file is safe. A signature is checked without going online, so a withdrawn certificate is not noticed. It cannot read every part of every format, and hidden content in a PDF can be missed.",
         ready: true,
       },
     ],

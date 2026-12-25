@@ -22,7 +22,7 @@ use tauri::ipc::{InvokeBody, Request};
 
 use crate::email_scam::{self, findings::Card};
 use crate::finding::{Finding, Status, Verdict};
-use crate::url_check::Breakdown;
+use crate::url_check::{Link, linked};
 
 // An email with its attachments can be a few megabytes. More than this is refused.
 const MAX_BYTES: usize = 10_000_000;
@@ -49,15 +49,6 @@ pub struct MessageReport {
     pub links: Vec<Link>,
     // Links beyond the most that are shown.
     pub unlisted: usize,
-}
-
-#[derive(Serialize)]
-pub struct Link {
-    pub url: String,
-    pub status: Status,
-    pub host: String,
-    pub cards: Vec<String>,
-    pub breakdown: Option<Breakdown>,
 }
 
 // Called from the interface with invoke("check_message", bytes).
@@ -132,29 +123,10 @@ fn analyse(bytes: &[u8]) -> Result<MessageReport, String> {
     let unlisted = scan.links.items.len().saturating_sub(MAX_LINKS);
     let mut links = Vec::new();
     for (index, item) in scan.links.items.iter().take(MAX_LINKS).enumerate() {
-        // Each link gets the same breakdown and cards as in the URL Checker.
-        let report = crate::url_check::analyse(&item.url).ok();
-        let mut own = Vec::new();
-        let mut host = item.url.clone();
-        let mut breakdown = None;
-        if let Some(report) = report {
-            for mut finding in report.findings {
-                finding.id = format!("link-{}-{}", index + 1, finding.id);
-                own.push(finding.id.clone());
-                findings.push(finding);
-            }
-            if let Some(found) = &report.breakdown {
-                host = found.host.clone();
-            }
-            breakdown = report.breakdown;
-        }
-        links.push(Link {
-            url: item.url.clone(),
-            status: item.status,
-            host,
-            cards: own,
-            breakdown,
-        });
+        let mut link = linked(&item.url, index + 1, &mut findings);
+        // The message's own link check says how serious it is here.
+        link.status = item.status;
+        links.push(link);
     }
     // The links are listed one by one below the card, so the card does not list them again.
     for finding in &mut findings {
