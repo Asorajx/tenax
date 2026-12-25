@@ -166,9 +166,7 @@ pub fn signature_card(path: Option<&Path>) -> Finding {
             Status::Limited,
             "Not checked",
             Vec::new(),
-            Some(
-                "A dropped file does not say where it is. Use Choose file to check its signature.",
-            ),
+            Some("Only a file picked with Choose file can have its signature checked."),
         ),
         Some(Signature::Signed(publisher)) => (
             Status::Ok,

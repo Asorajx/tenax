@@ -27,7 +27,15 @@ interface Checked {
 
 type CheckState = "idle" | "loading" | "done" | "error";
 
-export default function QrChecker({ tool }: { tool: Tool }) {
+interface QrCheckerProps {
+  tool: Tool;
+  /* A picture sent from another tool. */
+  handoff: { file: File } | null;
+  onHandoffUsed: () => void;
+  onAnalyseUrl?: (url: string) => void;
+}
+
+export default function QrChecker({ tool, handoff, onHandoffUsed, onAnalyseUrl }: QrCheckerProps) {
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<QrReport | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -137,6 +145,15 @@ export default function QrChecker({ tool }: { tool: Tool }) {
     };
   }, []);
 
+  /* A picture sent from another tool is checked at once, and only once. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    void check(handoff.file);
+    onHandoffUsed();
+  }, [handoff]);
+
   /* Removes the picture and everything read from it, and drops a check that is still running. */
   function clear() {
     latest.current++;
@@ -237,6 +254,7 @@ export default function QrChecker({ tool }: { tool: Tool }) {
                     open={report.codes.length === 1 || index === selected}
                     onOpen={() => show(index)}
                     findings={report.findings}
+                    onAnalyseUrl={onAnalyseUrl}
                   />
                 ))}
               </div>

@@ -58,6 +58,8 @@ pub struct Code {
 
 #[derive(Serialize)]
 pub struct Link {
+    // The address to hand to the URL Checker, with passwords and keys hidden.
+    pub address: String,
     pub status: Status,
     pub host: String,
     pub cards: Vec<String>,
@@ -193,6 +195,7 @@ fn analyse(texts: &[String]) -> QrReport {
                     }
                     let own = label(report.findings, number, many.then_some(at + 1));
                     links.push(Link {
+                        address: mask_address(address).0,
                         status: report.verdict.status,
                         host: report
                             .breakdown

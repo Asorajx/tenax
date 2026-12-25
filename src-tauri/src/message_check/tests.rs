@@ -181,3 +181,16 @@ fn files_that_are_not_messages_are_refused() {
         assert!(analyse(bytes).is_err(), "{bytes:?}");
     }
 }
+
+#[test]
+fn files_in_an_email_can_be_handed_to_another_tool() {
+    let email = b"From: a@b.example\nSubject: Hi\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nPlease see the attached file today.\n--x\nContent-Type: image/png\nContent-Transfer-Encoding: base64\nContent-Disposition: inline\n\niVBORw0KGgo=\n--x\nContent-Type: text/plain\nContent-Disposition: attachment; filename=notes.txt\n\nhello\n--x--\n";
+    let files = super::attached(email);
+    let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["notes.txt", "Picture 1 in the message"]);
+    assert!(files[1].picture);
+    assert_eq!(super::file_at(email, 0).unwrap().trim_ascii(), b"hello");
+    assert!(super::file_at(email, 1).unwrap().starts_with(b"\x89PNG"));
+    assert!(super::file_at(email, 2).is_none());
+    assert!(super::attached(b"Just a text message").is_empty());
+}

@@ -18,9 +18,10 @@ mod tests;
 pub(crate) use input::read as read_input;
 
 use serde::Serialize;
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::email_scam::{self, findings::Card};
+use crate::file_check::names::size;
 use crate::finding::{Finding, Status, Verdict};
 use crate::url_check::{Link, linked};
 
@@ -32,6 +33,14 @@ const MAX_TEXT: usize = 1_000_000;
 
 // The most links shown with their own breakdown.
 const MAX_LINKS: usize = 10;
+
+// A file in the email, in the order message_file counts them.
+#[derive(Serialize)]
+pub struct Attached {
+    pub name: String,
+    pub size: String,
+    pub picture: bool,
+}
 
 #[derive(Serialize)]
 pub struct MessageReport {
@@ -49,6 +58,7 @@ pub struct MessageReport {
     pub links: Vec<Link>,
     // Links beyond the most that are shown.
     pub unlisted: usize,
+    pub files: Vec<Attached>,
 }
 
 // Called from the interface with invoke("check_message", bytes).
@@ -60,6 +70,55 @@ pub fn check_message(request: Request<'_>) -> Result<MessageReport, String> {
     // The message of a panic can repeat what was being read, so a failure becomes a plain error.
     std::panic::catch_unwind(|| analyse(bytes))
         .unwrap_or_else(|_| Err("Tenax could not read this message.".to_string()))
+}
+
+// The most files offered to the other tools.
+const MAX_FILES: usize = 20;
+
+fn attached(bytes: &[u8]) -> Vec<Attached> {
+    let Some(message) = input::email(bytes) else {
+        return Vec::new();
+    };
+    input::files(&message)
+        .into_iter()
+        .take(MAX_FILES)
+        .map(|file| Attached {
+            picture: input::is_picture(&file.bytes),
+            size: size(file.bytes.len()),
+            name: file.name,
+        })
+        .collect()
+}
+
+// Called from the interface with invoke("message_file", bytes) and the file's number. Hands one file
+// out of an email to another tool. It stays in memory and is never written to disk.
+#[tauri::command]
+pub fn message_file(request: Request<'_>) -> Result<Response, String> {
+    let problem = || "Tenax could not take that file out of the email.".to_string();
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(problem());
+    };
+    let index: usize = request
+        .headers()
+        .get("x-index")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(problem)?;
+    std::panic::catch_unwind(|| file_at(bytes, index))
+        .ok()
+        .flatten()
+        .map(Response::new)
+        .ok_or_else(problem)
+}
+
+fn file_at(bytes: &[u8], index: usize) -> Option<Vec<u8>> {
+    if bytes.len() > MAX_BYTES || index >= MAX_FILES {
+        return None;
+    }
+    let message = input::email(bytes)?;
+    input::files(&message)
+        .get(index)
+        .map(|file| file.bytes.to_vec())
 }
 
 fn analyse(bytes: &[u8]) -> Result<MessageReport, String> {
@@ -146,5 +205,6 @@ fn analyse(bytes: &[u8]) -> Result<MessageReport, String> {
         cut,
         links,
         unlisted,
+        files: attached(bytes),
     })
 }

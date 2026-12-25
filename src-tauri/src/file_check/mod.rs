@@ -57,6 +57,11 @@ pub struct FileReport {
     pub unlisted: usize,
     // How long the check took, not counting the time spent in the file picker.
     pub seconds: f64,
+    // Another tool that can look further into this file: "qr" or "message".
+    pub opens: Option<&'static str>,
+    // The file itself, so it can be handed to that tool. Only filled in for a chosen file, as the
+    // interface already has a dropped one.
+    pub contents: Option<Vec<u8>>,
 }
 
 // What was found inside a file, before it becomes a card.
@@ -180,7 +185,24 @@ fn check_path(path: &Path) -> Result<FileReport, String> {
         || "Unnamed file".to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
-    guarded(&name, &bytes, Some(path))
+    let mut report = guarded(&name, &bytes, Some(path))?;
+    if report.opens.is_some() {
+        report.contents = Some(bytes);
+    }
+    Ok(report)
+}
+
+// The largest picture or email the other tools read.
+const MAX_HANDOFF: usize = 10_000_000;
+
+fn opens(kind: Kind, ending: &str, length: usize) -> Option<&'static str> {
+    if length > MAX_HANDOFF {
+        None
+    } else if matches!(kind, Kind::Png | Kind::Jpeg) {
+        Some("qr")
+    } else {
+        (ending == "eml" && matches!(kind, Kind::Text | Kind::Web)).then_some("message")
+    }
 }
 
 // The message of a panic can repeat what was being read, so a failure becomes a plain error.
@@ -225,6 +247,13 @@ fn analyse(name: &str, bytes: &[u8], path: Option<&Path>) -> Result<FileReport, 
             inside.limit = Some("Tenax cannot list what is inside this kind of file.".to_string());
         }
         _ => {}
+    }
+
+    // A saved email needs the Message Checker, so finding nothing here is not a clean result.
+    if opens(kind, &ending, bytes.len()) == Some("message") {
+        inside.limit = Some(
+            "Use Check message to check what this email says and what is attached.".to_string(),
+        );
     }
 
     #[cfg(windows)]
@@ -283,6 +312,8 @@ fn analyse(name: &str, bytes: &[u8], path: Option<&Path>) -> Result<FileReport, 
         links,
         unlisted,
         seconds: started.elapsed().as_secs_f64(),
+        opens: opens(kind, &ending, bytes.len()),
+        contents: None,
     })
 }
 

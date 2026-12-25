@@ -251,6 +251,19 @@ fn signatures_and_the_download_note_are_read_from_a_real_file() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+#[test]
+fn pictures_and_saved_emails_are_offered_to_the_other_tools() {
+    assert_eq!(run("a.png", b"\x89PNG\r\n\x1a\n\0\0").opens, Some("qr"));
+    assert_eq!(
+        run("a.eml", b"From: a@b.example\nSubject: Hi\n\nHello").opens,
+        Some("message")
+    );
+    // A saved email is not read here, so it is never a clean result.
+    let email = run("a.eml", b"From: a@b.example\nSubject: Hi\n\nHello");
+    assert_eq!(email.verdict.status, Status::Limited);
+    assert_eq!(run("a.txt", b"Hello").opens, None);
+}
+
 // Prints what Windows says about some signed programs on this PC.
 #[cfg(windows)]
 #[test]

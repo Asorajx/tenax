@@ -335,7 +335,7 @@ mod tests {
     }
 
     // The commands the interface can call that never go online.
-    const OFFLINE_COMMANDS: [&str; 10] = [
+    const OFFLINE_COMMANDS: [&str; 11] = [
         "check_file",
         "check_message",
         "choose_file",
@@ -343,6 +343,7 @@ mod tests {
         "check_url",
         "check_windows_security",
         "inspect_ip",
+        "message_file",
         "network_access",
         "open_settings",
         "set_network_access",

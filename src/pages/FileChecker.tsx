@@ -32,6 +32,9 @@ interface FileReport {
   links: FileLink[];
   unlisted: number;
   seconds: number;
+  /* Another tool that can look further into this file. */
+  opens: "qr" | "message" | null;
+  contents: number[] | null;
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
@@ -41,11 +44,15 @@ const MAX_BYTES = 100_000_000;
 
 interface FileCheckerProps {
   tool: Tool;
+  /* A file sent from another tool, such as an email attachment. */
+  handoff: { file: File } | null;
+  onHandoffUsed: () => void;
+  onSendFile: (tool: string, file: File) => void;
   /* Sends a link to the URL Checker. It is only given when the URL Checker is ready. */
   onAnalyseUrl?: (url: string) => void;
 }
 
-export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
+export default function FileChecker({ tool, handoff, onHandoffUsed, onSendFile, onAnalyseUrl }: FileCheckerProps) {
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<FileReport | null>(null);
   const [error, setError] = useState("");
@@ -53,10 +60,13 @@ export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
   const [choosing, setChoosing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  /* The file behind the results, kept until cleared so that it can be handed to another tool. */
+  const source = useRef<File | null>(null);
   /* Only the newest file may show its result. */
   const latest = useRef(0);
 
   function show(result: FileReport) {
+    if (result.contents) source.current = new File([new Uint8Array(result.contents)], result.name);
     setReport(result);
     setState("done");
   }
@@ -70,6 +80,7 @@ export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
   /* A dropped or pasted file arrives as its contents, without its location on this PC. */
   async function check(file: File) {
     const mine = ++latest.current;
+    source.current = file;
     setReport(null);
     if (file.size > MAX_BYTES) return fail("That file is too large to check. The most is 100 MB.");
     setState("loading");
@@ -90,12 +101,28 @@ export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
     setChoosing(true);
     try {
       const result = await invoke<FileReport | null>("choose_file");
-      if (mine === latest.current && result) show(result);
+      if (mine === latest.current && result) {
+        source.current = null;
+        show(result);
+      }
     } catch (reason) {
       if (mine === latest.current) fail(reason);
     } finally {
       setChoosing(false);
     }
+  }
+
+  /* A file sent from another tool is checked at once, and only once. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    void check(handoff.file);
+    onHandoffUsed();
+  }, [handoff]);
+
+  function openIn(target: string) {
+    if (source.current) onSendFile(target, source.current);
   }
 
   /* A file can be dropped or pasted anywhere on this page. */
@@ -141,6 +168,7 @@ export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
   /* Removes everything found, and drops a check that is still running. */
   function clear() {
     latest.current++;
+    source.current = null;
     setReport(null);
     setError("");
     setState("idle");
@@ -202,6 +230,13 @@ export default function FileChecker({ tool, onAnalyseUrl }: FileCheckerProps) {
                 <CopyButton key={report.sha256} text={report.sha256} ariaLabel="Copy SHA-256" />
               </dd>
             </dl>
+            {report.opens && (
+              <div className="message-places">
+                <button type="button" className="button" onClick={() => openIn(report.opens === "qr" ? "qr-check" : "message-check")}>
+                  {report.opens === "qr" ? "Check QR code" : "Check message"}
+                </button>
+              </div>
+            )}
             <div className="findings">
               {report.findings
                 .filter((finding) => !finding.id.startsWith("link-"))

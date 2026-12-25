@@ -17,6 +17,13 @@ export interface MessageLink {
   breakdown: Breakdown | null;
 }
 
+/* It must match the Attached struct in src-tauri/src/message_check/mod.rs. */
+export interface Attached {
+  name: string;
+  size: string;
+  picture: boolean;
+}
+
 /* The cards under each heading, in the order they are shown. */
 const SECTIONS = [
   { title: "Sender", cards: ["authentication", "identity", "path"] },
@@ -35,12 +42,14 @@ interface MessageResultsProps {
   onOpenLink: (index: number) => void;
   onShowMark: (mark: number) => void;
   onAnalyseUrl?: (url: string) => void;
+  files: Attached[];
+  onOpenFile: (index: number, tool: string) => void;
 }
 
 /* The results beside the message. Each card with wording or links in the message has a button for */
 /* each place, and each link can be opened for the same breakdown the URL Checker gives. */
 export default function MessageResults(props: MessageResultsProps) {
-  const { findings, marks, links, unlisted, selected, openLink, onOpenLink, onShowMark, onAnalyseUrl } = props;
+  const { findings, marks, links, unlisted, selected, openLink, onOpenLink, onShowMark, onAnalyseUrl, files, onOpenFile } = props;
   const marked = selected > 0 ? marks[selected - 1] : undefined;
 
   function places(card: string) {
@@ -70,7 +79,8 @@ export default function MessageResults(props: MessageResultsProps) {
     <div className="message-results">
       {SECTIONS.map((section) => {
         const cards = section.cards.flatMap((id) => findings.filter((finding) => finding.id === id));
-        if (cards.length === 0) return null;
+        const listed = section.title === "Attachments" ? files : [];
+        if (cards.length === 0 && listed.length === 0) return null;
         return (
           <section key={section.title} aria-label={section.title}>
             <h2 className="message-heading">{section.title}</h2>
@@ -86,6 +96,21 @@ export default function MessageResults(props: MessageResultsProps) {
                 );
               })}
             </div>
+            {listed.map((file, index) => (
+              <div key={index} className="message-file">
+                <span>
+                  {file.name} · {file.size}
+                </span>
+                <button type="button" className="button button-small" onClick={() => onOpenFile(index, "file-check")}>
+                  Check file
+                </button>
+                {file.picture && (
+                  <button type="button" className="button button-small" onClick={() => onOpenFile(index, "qr-check")}>
+                    Check QR code
+                  </button>
+                )}
+              </div>
+            ))}
             {section.title === "Links" && (
               <>
                 {links.map((link, index) => {

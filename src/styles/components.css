@@ -1426,7 +1426,8 @@ summary.finding-header:hover .finding-chevron {
 }
 
 .message-actions,
-.message-places {
+.message-places,
+.message-file {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1703,6 +1704,17 @@ summary.finding-header:hover .finding-chevron {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+
+.message-file {
+  padding-top: var(--space-2);
+}
+
+.message-file span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 

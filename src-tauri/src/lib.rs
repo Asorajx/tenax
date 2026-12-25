@@ -41,6 +41,7 @@ pub fn run() {
             breached_passwords::check_breached_password,
             dns_lookup::lookup_dns,
             message_check::check_message,
+            message_check::message_file,
             file_check::check_file,
             file_check::choose_file,
             ip_info::inspect_ip,

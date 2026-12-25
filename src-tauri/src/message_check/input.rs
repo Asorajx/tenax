@@ -1,6 +1,8 @@
 // Works out what was given: a whole email, with its headers, or just the text of a message.
 
-use mail_parser::{MessageParser, PartKind};
+use std::borrow::Cow;
+
+use mail_parser::{Message, MessageParser, MessagePart, PartKind};
 
 use crate::email_headers::parser::Headers;
 use crate::email_scam::content::{self, Source};
@@ -12,6 +14,65 @@ pub struct Attachment {
     pub disguised: bool,
     pub kind: String,
     pub size: usize,
+}
+
+// A file that can be handed to another tool.
+pub struct File<'a> {
+    pub name: String,
+    pub bytes: Cow<'a, [u8]>,
+}
+
+// The attachments of an email. Pictures shown inside it have no name, and are not attachments.
+fn listed<'a>(message: &'a Message<'_>) -> impl Iterator<Item = MessagePart<'a>> {
+    message.attachments().filter(|part| !unnamed_inline(part))
+}
+
+fn unnamed_inline(part: &MessagePart) -> bool {
+    matches!(part.kind(), PartKind::InlineBinary) && part.attachment_name().is_none()
+}
+
+fn name_of(part: &MessagePart) -> (String, bool) {
+    let fallback = if part.is_message() {
+        "Attached email.eml"
+    } else {
+        "Unnamed file"
+    };
+    clean(part.attachment_name().unwrap_or(fallback))
+}
+
+// Every file in an email: its attachments, then the PNG and JPEG pictures shown inside it, which can
+// hold QR codes.
+pub fn files<'a>(message: &'a Message<'_>) -> Vec<File<'a>> {
+    // The library does not count these as attachments, so every part is looked at.
+    let pictures = message
+        .parts()
+        .filter(|part| unnamed_inline(part))
+        .map(|part| part.decoded())
+        .filter(|bytes| is_picture(bytes))
+        .enumerate()
+        .map(|(index, bytes)| File {
+            name: format!("Picture {} in the message", index + 1),
+            bytes,
+        });
+    listed(message)
+        .map(|part| File {
+            name: name_of(&part).0,
+            bytes: part.decoded(),
+        })
+        .chain(pictures)
+        .collect()
+}
+
+pub fn is_picture(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, b'P', b'N', b'G']) || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+}
+
+// The files of a saved email. Text without headers has none.
+pub fn email(bytes: &[u8]) -> Option<Message<'_>> {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    starts_with_headers(String::from_utf8_lossy(bytes).trim_start())
+        .then(|| MessageParser::default().parse(bytes))
+        .flatten()
 }
 
 pub struct Input {
@@ -125,12 +186,7 @@ pub fn read(bytes: &[u8]) -> Result<Input, String> {
         body = parts(false);
     }
 
-    let attachments = message
-        .attachments()
-        // Pictures shown inside the email have no name, and are not offered as files.
-        .filter(|part| {
-            !(matches!(part.kind(), PartKind::InlineBinary) && part.attachment_name().is_none())
-        })
+    let attachments = listed(&message)
         .map(|part| {
             let kind = part.content_type().map_or_else(
                 || "unknown type".to_string(),
@@ -139,12 +195,7 @@ pub fn read(bytes: &[u8]) -> Result<Input, String> {
                     None => kind.ctype().to_string(),
                 },
             );
-            let fallback = if part.is_message() {
-                "Attached email"
-            } else {
-                "Unnamed file"
-            };
-            let (name, disguised) = clean(part.attachment_name().unwrap_or(fallback));
+            let (name, disguised) = name_of(&part);
             Attachment {
                 name,
                 disguised,

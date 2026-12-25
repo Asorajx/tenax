@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
 import type { Finding } from "../components/Finding";
-import MessageResults, { type MessageLink } from "../components/MessageResults";
+import MessageResults, { type Attached, type MessageLink } from "../components/MessageResults";
 import MessageView, { type Mark, type Segment } from "../components/MessageView";
 import PasteBox from "../components/PasteBox";
 import ToolPage from "../components/ToolPage";
@@ -23,6 +23,7 @@ interface MessageReport {
   cut: boolean;
   links: MessageLink[];
   unlisted: number;
+  files: Attached[];
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
@@ -32,14 +33,20 @@ const MAX_BYTES = 10_000_000;
 
 interface MessageCheckerProps {
   tool: Tool;
+  /* A saved email sent from another tool. */
+  handoff: { file: File } | null;
+  onHandoffUsed: () => void;
+  onSendFile: (tool: string, file: File) => void;
   /* Sends a link to the URL Checker. It is only given when the URL Checker is ready. */
   onAnalyseUrl?: (url: string) => void;
 }
 
-export default function MessageChecker({ tool, onAnalyseUrl }: MessageCheckerProps) {
+export default function MessageChecker({ tool, handoff, onHandoffUsed, onSendFile, onAnalyseUrl }: MessageCheckerProps) {
   const [text, setText] = useState("");
-  /* The name of the file that was added. Its contents are not kept once it has been checked. */
+  /* The name of the file that was added. */
   const [fileName, setFileName] = useState("");
+  /* What was checked, kept in memory until cleared so that its attachments can be opened. */
+  const checked = useRef<Uint8Array | null>(null);
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<MessageReport | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -59,6 +66,7 @@ export default function MessageChecker({ tool, onAnalyseUrl }: MessageCheckerPro
     setReport(null);
     setSelected(0);
     setState("loading");
+    checked.current = bytes;
     const started = performance.now();
     try {
       const result = await invoke<MessageReport>("check_message", bytes);
@@ -84,6 +92,7 @@ export default function MessageChecker({ tool, onAnalyseUrl }: MessageCheckerPro
   /* Removes the message and everything found in it, and drops a check that is still running. */
   function clear() {
     latest.current++;
+    checked.current = null;
     setText("");
     setFileName("");
     setReport(null);
@@ -120,6 +129,31 @@ export default function MessageChecker({ tool, onAnalyseUrl }: MessageCheckerPro
     clear();
     setText(value);
     checkText(value);
+  }
+
+  /* An email sent from another tool is checked at once, and only once. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    void addFile(handoff.file);
+    onHandoffUsed();
+  }, [handoff]);
+
+  /* Takes one file out of the email and opens it in another tool. */
+  async function openFile(index: number, target: string) {
+    const bytes = checked.current;
+    const file = report?.files[index];
+    if (!bytes || !file) return;
+    const mine = latest.current;
+    try {
+      const data = await invoke<ArrayBuffer>("message_file", bytes, { headers: { "x-index": String(index) } });
+      if (mine === latest.current) onSendFile(target, new File([data], file.name));
+    } catch (reason) {
+      if (mine !== latest.current) return;
+      setError(String(reason));
+      setState("error");
+    }
   }
 
   /* A message or a file can be dropped or pasted anywhere on this page. */
@@ -270,6 +304,8 @@ export default function MessageChecker({ tool, onAnalyseUrl }: MessageCheckerPro
                 onOpenLink={setOpenLink}
                 onShowMark={showPlace}
                 onAnalyseUrl={onAnalyseUrl}
+                files={report.files}
+                onOpenFile={openFile}
               />
             </div>
             <ActivityLog

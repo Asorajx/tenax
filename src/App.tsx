@@ -42,6 +42,15 @@ export default function App() {
   /* only, and cleared as soon as the other tool has it. */
   const [handoff, setHandoff] = useState<{ tool: string; value: string } | null>(null);
   const clearHandoff = useCallback(() => setHandoff(null), []);
+  /* A file one tool hands to another, such as an email attachment to the File Checker. */
+  const [fileHandoff, setFileHandoff] = useState<{ tool: string; file: File } | null>(null);
+  const clearFileHandoff = useCallback(() => setFileHandoff(null), []);
+  function sendFile(tool: string, file: File) {
+    setFileHandoff({ tool, file });
+    setPage(tool);
+  }
+  const fileFor = (tool: string) => (fileHandoff?.tool === tool ? fileHandoff : null);
+
   function sendTo(tool: string, value: string) {
     setHandoff({ tool, value });
     setPage(tool);
@@ -138,12 +147,24 @@ export default function App() {
         />
       );
     }
-    if (tool?.id === "qr-check") return <QrChecker tool={tool} />;
+    if (tool?.id === "qr-check") {
+      return <QrChecker tool={tool} handoff={fileFor("qr-check")} onHandoffUsed={clearFileHandoff} onAnalyseUrl={analyseUrl} />;
+    }
     if (tool?.id === "dns-lookup") return <DnsLookup tool={tool} />;
     if (tool?.id === "ip-info") return <IpInformation tool={tool} />;
     if (tool?.id === "tls-check") return <TlsCertificate tool={tool} />;
-    if (tool?.id === "message-check") return <MessageChecker tool={tool} onAnalyseUrl={analyseUrl} />;
-    if (tool?.id === "file-check") return <FileChecker tool={tool} onAnalyseUrl={analyseUrl} />;
+    if (tool?.id === "message-check" || tool?.id === "file-check") {
+      const Checker = tool.id === "message-check" ? MessageChecker : FileChecker;
+      return (
+        <Checker
+          tool={tool}
+          handoff={fileFor(tool.id)}
+          onHandoffUsed={clearFileHandoff}
+          onSendFile={sendFile}
+          onAnalyseUrl={analyseUrl}
+        />
+      );
+    }
     if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} active={id === page} onCheckStrength={(password) => sendTo("password-strength", password)} />;
     if (tool?.id === "password-strength") return <PasswordStrength
           tool={tool}
