@@ -902,3 +902,19 @@ fn every_result_says_what_tenax_did_not_check() {
     assert!(note.contains("does not check whether a certificate has been revoked"));
     assert!(note.contains("only the server's own certificate"));
 }
+
+#[test]
+fn the_reason_windows_gave_is_kept_when_the_certificate_cannot_be_read_back() {
+    let failure = handshake_failure(UNTRUSTED_ROOT, "Untrusted.");
+    let fake = Fake::new(Err(failure.clone()), Err(failure));
+    let report = check(&fake, "example.test", IN_DATE);
+    assert_eq!(report.verdict.status, Status::Warning);
+    assert_eq!(
+        report.verdict.headline,
+        "Windows refused this site's certificate."
+    );
+    assert_eq!(
+        report.findings[0].summary,
+        "Windows refused the certificate"
+    );
+}

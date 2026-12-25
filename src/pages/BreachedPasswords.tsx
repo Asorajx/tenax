@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
@@ -15,7 +15,7 @@ import { useNetwork } from "../app/network";
 /* What the verdict says for each result. Not being found never means a password is safe. */
 const VERDICTS = {
   risk: "This password has appeared in data breaches.",
-  ok: "This password wasn't found in the checked breach database.",
+  info: "This password wasn't found in the checked breach database.",
   unknown: "The check could not run.",
 } as const;
 
@@ -23,11 +23,13 @@ type CheckState = "idle" | "loading" | "done" | "error";
 
 interface BreachedPasswordsProps {
   tool: Tool;
+  /* Whether this page is the one showing. */
+  active: boolean;
   /* Opens Password Strength with this password already entered. */
   onCheckStrength: (password: string) => void;
 }
 
-export default function BreachedPasswords({ tool, onCheckStrength }: BreachedPasswordsProps) {
+export default function BreachedPasswords({ tool, active, onCheckStrength }: BreachedPasswordsProps) {
   const { enabled } = useNetwork();
   const [password, setPassword] = useState("");
   const [state, setState] = useState<CheckState>("idle");
@@ -35,8 +37,21 @@ export default function BreachedPasswords({ tool, onCheckStrength }: BreachedPas
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
 
+  /* The password being worked on, so an answer for one that has been cleared is thrown away. */
+  const latest = useRef("");
+
+  /* A password and its results are not kept once you leave the page. */
+  useEffect(() => {
+    if (active) return;
+    latest.current = "";
+    setPassword("");
+    setFindings([]);
+    setState("idle");
+  }, [active]);
+
   /* Results belong to the password that was checked, so changing it clears them. */
   function changePassword(next: string) {
+    latest.current = next;
     setPassword(next);
     if (state === "done" || state === "error") setState("idle");
   }
@@ -47,17 +62,20 @@ export default function BreachedPasswords({ tool, onCheckStrength }: BreachedPas
     setState("loading");
     const started = performance.now();
     try {
-      setFindings(await invoke<Finding[]>("check_breached_password", { password }));
+      const found = await invoke<Finding[]>("check_breached_password", { password });
+      if (latest.current !== password) return;
+      setFindings(found);
       setSeconds((performance.now() - started) / 1000);
       setState("done");
     } catch (reason) {
+      if (latest.current !== password) return;
       setError(String(reason));
       setState("error");
     }
   }
 
   const status = findings[0]?.status;
-  const verdict = status === "risk" || status === "ok" || status === "unknown" ? VERDICTS[status] : "";
+  const verdict = status === "risk" || status === "info" || status === "unknown" ? VERDICTS[status] : "";
 
   return (
     <ToolPage tool={tool} info={<p>{tool.privacy}</p>}>

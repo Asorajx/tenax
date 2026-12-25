@@ -75,7 +75,7 @@ pub fn build(outcome: &Result<Option<u64>, String>) -> Finding {
             ],
         ),
         Ok(None) => finding(
-            Status::Ok,
+            Status::Info,
             "Not found in known breaches".to_string(),
             Some(
                 "Not being listed does not make a password strong. \
@@ -132,9 +132,9 @@ mod tests {
     }
 
     #[test]
-    fn found_is_a_risk_and_not_found_is_ok() {
+    fn found_is_a_risk_and_not_found_is_only_a_note() {
         assert_eq!(build(&Ok(Some(5))).status, Status::Risk);
-        assert_eq!(build(&Ok(None)).status, Status::Ok);
+        assert_eq!(build(&Ok(None)).status, Status::Info);
     }
 
     #[test]

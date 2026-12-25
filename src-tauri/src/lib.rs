@@ -3,6 +3,8 @@ mod dns_lookup;
 mod email_headers;
 mod email_scam;
 mod finding;
+#[cfg(windows)]
+mod form_history;
 mod ip_info;
 mod network;
 mod qr_scam;
@@ -18,6 +20,11 @@ const SHOW_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(windows)]
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                form_history::clear(&window);
+            }
+
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(SHOW_AFTER);

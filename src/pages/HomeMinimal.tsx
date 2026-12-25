@@ -1,3 +1,4 @@
+import type { FindingStatus } from "../components/Finding";
 import { useEffect, useRef, useState } from "react";
 import { ScanSearch } from "lucide-react";
 import { useDeviceCheck } from "../app/deviceCheck";
@@ -15,6 +16,16 @@ const MIN_READ_MS = 700;
 
 /* The landing screen for the floating layout. On the left is what Tenax is and the main action. On the */
 /* right is a ring for the three Windows Security checks, which stays "Not checked" until someone asks. */
+/* The colour of a recent result, said in words as well. */
+const STATE_WORDS: Record<FindingStatus, string> = {
+  ok: "OK",
+  info: "No warnings",
+  limited: "Limited",
+  unknown: "Could not check",
+  warning: "Needs attention",
+  risk: "Action needed",
+};
+
 export default function HomeMinimal({
   onOpen,
   onOpenTool,
@@ -129,6 +140,7 @@ export default function HomeMinimal({
                     >
                       <span className="home-check-dot" data-status={result.status} aria-hidden="true" />
                       <span className="home-recent-name">{result.title}</span>
+                      <span className="home-recent-state">{STATE_WORDS[result.status]}</span>
                       <time dateTime={result.at.toISOString()}>
                         {result.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </time>

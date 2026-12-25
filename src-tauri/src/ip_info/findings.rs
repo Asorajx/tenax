@@ -95,27 +95,27 @@ pub fn address(ip: IpAddr, mapped: bool, started: Instant) -> (Verdict, Finding)
 fn describe(class: &Class) -> (Status, &'static str, &'static str) {
     match class.scope {
         Scope::Internet => (
-            Status::Ok,
+            Status::Info,
             "This is a public internet address.",
             "It can be reached from the internet. The address alone does not say who runs it or where it is.",
         ),
         Scope::Private => (
-            Status::Ok,
+            Status::Info,
             "This is a private network address.",
             "It is used inside homes and workplaces and cannot be reached directly from the internet. Many networks use the same ones.",
         ),
         Scope::Shared => (
-            Status::Ok,
+            Status::Info,
             "This is a provider-shared address.",
             "Internet providers use this range to share public addresses between many customers. It cannot be reached directly from the internet.",
         ),
         Scope::LinkLocal => (
-            Status::Ok,
+            Status::Info,
             "This is a link-local address.",
             "A device uses it to talk to others on the same connection. It is not routed anywhere else.",
         ),
         Scope::Loopback => (
-            Status::Ok,
+            Status::Info,
             "This address points back to the device using it.",
             "Traffic sent to it never leaves this PC.",
         ),
@@ -189,7 +189,7 @@ pub fn reverse(question: &str, answer: &Answer, started: Instant) -> Finding {
                 })
                 .collect();
             (
-                Status::Ok,
+                Status::Info,
                 count_of(names.len(), "name"),
                 names.iter().map(|name| detail("Name", name)).collect(),
                 "This name is associated with the IP address, but doesn't prove who owns it.".to_string(),
@@ -303,7 +303,7 @@ pub fn owner(ip: IpAddr, outcome: &Result<Owner, String>, started: Instant) -> F
             };
             let shown = details.len() - 1;
             (
-                if shown == 0 { Status::Info } else { Status::Ok },
+                Status::Info,
                 summary,
                 details,
                 "These details come from the service, not this PC. The location is approximate, usually a city or country, and never a device's exact location or who is using the address. It can be wrong, especially for VPNs, mobile networks and companies that share one address. Neither ownership nor location says whether an address is good or bad.".to_string(),

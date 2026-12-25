@@ -14,8 +14,7 @@ import ToolPage from "../components/ToolPage";
 const VERDICTS: Partial<Record<FindingStatus, string>> = {
   risk: "The sender of this email could not be verified.",
   warning: "Some details of this email need a closer look.",
-  info: "These headers do not give enough to verify the sender.",
-  ok: "No obvious issues detected in these headers.",
+  info: "Pasted headers cannot prove who sent this email.",
 };
 
 type CheckState = "idle" | "loading" | "done" | "error";

@@ -11,7 +11,7 @@
 use std::net::IpAddr;
 
 use super::cert::{CertInfo, name_covers};
-use super::problems::{Problem, Trust, find};
+use super::problems::{Problem, Trust, find, is_refusal};
 use crate::finding::{Detail, Finding, Status, Verdict, count_of, detail};
 
 // How many names are listed before the rest are counted.
@@ -425,6 +425,7 @@ fn key_card(cert: &CertInfo) -> Finding {
 // =========================
 
 fn connection_card(host: &str, address: Option<IpAddr>, failed: &Failed) -> Finding {
+    let refused = matches!(failed, Failed::Handshake { code, .. } if is_refusal(*code));
     let (summary, action, said) = match failed {
         Failed::NotFound { text } => (
             "Server not found",
@@ -434,6 +435,11 @@ fn connection_card(host: &str, address: Option<IpAddr>, failed: &Failed) -> Find
         Failed::Unreachable { code, text } => (
             "Could not connect",
             "Check your internet connection and that the site is online. It may also not accept secure connections on port 443, or something may be blocking it.",
+            windows_said(*code, text),
+        ),
+        Failed::Handshake { code, text } if refused => (
+            "Windows refused the certificate",
+            "Do not enter passwords or payment details on this site. Try the check again to see the certificate's details.",
             windows_said(*code, text),
         ),
         Failed::Handshake { code, text } => (
@@ -449,11 +455,20 @@ fn connection_card(host: &str, address: Option<IpAddr>, failed: &Failed) -> Find
     details.push(detail("Windows said", said));
     card(
         &CONNECTION,
-        Status::Unknown,
+        if refused {
+            Status::Warning
+        } else {
+            Status::Unknown
+        },
         summary.to_string(),
         Some(action),
         details,
-        Some("No certificate was read, so Tenax cannot say anything about the certificate. A failed connection is not a finding about the site.".to_string()),
+        Some(if refused {
+            "Windows refused this certificate, but it could not be read back, so Tenax cannot show its details."
+        } else {
+            "No certificate was read, so Tenax cannot say anything about the certificate. A failed connection is not a finding about the site."
+        }
+        .to_string()),
     )
 }
 
@@ -478,18 +493,23 @@ pub fn build(
                     "Could not connect to the server.",
                     "No certificate was read, so there is nothing to report about it.",
                 ),
+                Failed::Handshake { code, .. } if is_refusal(*code) => (
+                    "Windows refused this site's certificate.",
+                    "The certificate could not be read back, so only the reason Windows gave is shown.",
+                ),
                 Failed::Handshake { .. } => (
                     "Could not complete a secure connection.",
                     "The server answered, but no certificate was read, so there is nothing to report about it.",
                 ),
             };
+            let card = connection_card(host, address, failed);
             (
                 Verdict {
-                    status: Status::Unknown,
+                    status: card.status,
                     headline: headline.to_string(),
                     detail: detail.to_string(),
                 },
-                vec![connection_card(host, address, failed)],
+                vec![card],
             )
         }
         Outcome::Reached { trust, cert } => {
@@ -523,12 +543,12 @@ pub fn build(
                 Trust::Trusted if worst >= Status::Info => Verdict {
                     status: Status::Ok,
                     headline: "Certificate accepted by Windows.".to_string(),
-                    detail: format!("Windows trusts this certificate for {host}."),
+                    detail: format!("Windows trusts this certificate for {host}. Revocation was not checked."),
                 },
                 Trust::Trusted => Verdict {
                     status: worst,
                     headline: "Certificate accepted by Windows, with points worth noting.".to_string(),
-                    detail: "Windows accepted the certificate, but some details need attention.".to_string(),
+                    detail: "Windows accepted the certificate, but some details need attention. Revocation was not checked.".to_string(),
                 },
                 Trust::NotTrusted { .. } => {
                     let names: Vec<&str> =

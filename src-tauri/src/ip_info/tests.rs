@@ -297,7 +297,7 @@ fn a_reverse_lookup_asks_one_question_about_the_address_only() {
         *fake.asked.borrow(),
         vec![("8.8.8.8.in-addr.arpa".to_string(), Kind::Ptr)]
     );
-    assert_eq!(finding.status, Status::Ok);
+    assert_eq!(finding.status, Status::Info);
     assert_eq!(finding.summary, "1 name");
     // The closing dot is dropped.
     assert_eq!(finding.details[0].value, "dns.google");
@@ -497,7 +497,7 @@ fn the_owner_card_names_the_service_and_keeps_the_details_apart() {
     let owner = external::parse(ip("8.8.8.8"), GOOGLE).unwrap();
     let finding = findings::owner(ip("8.8.8.8"), &Ok(owner), Instant::now());
     assert_eq!(finding.id, "owner");
-    assert_eq!(finding.status, Status::Ok);
+    assert_eq!(finding.status, Status::Info);
     assert_eq!(finding.summary, "Google LLC · AS15169");
     let value = |label: &str| {
         finding
@@ -568,7 +568,7 @@ fn inspecting_an_address_sends_nothing_and_says_where_it_came_from() {
         report.verdict.headline,
         "This is a public internet address."
     );
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(report.verdict.status, Status::Info);
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn the_report_has_the_shape_the_interface_reads() {
     assert_eq!(json["address"], "8.8.8.8");
     assert_eq!(json["canReverse"], true);
     assert_eq!(json["canExternal"], true);
-    assert_eq!(json["verdict"]["status"], "ok");
+    assert_eq!(json["verdict"]["status"], "info");
     assert_eq!(json["findings"][0]["id"], "ip-address");
 }
 

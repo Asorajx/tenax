@@ -42,7 +42,7 @@ fn ordinary_business_urgency_is_not_treated_as_fraud() {
     );
     // Urgent wording is noted, but nothing else is wrong, so it is not a concern.
     assert_eq!(status(&report, "pressure"), Status::Info);
-    assert_eq!(report.verdict.status, Status::Ok, "{:?}", shape(&report));
+    assert_eq!(report.verdict.status, Status::Info, "{:?}", shape(&report));
     assert_eq!(
         report.verdict.headline,
         "No common scam indicators detected."
@@ -95,12 +95,12 @@ fn a_password_reset_notification_is_not_asking_for_anything() {
     );
     assert_eq!(
         status(&report, "requests"),
-        Status::Ok,
+        Status::Info,
         "{:?}",
         shape(&report)
     );
-    assert_eq!(status(&report, "links"), Status::Ok);
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(status(&report, "links"), Status::Info);
+    assert_eq!(report.verdict.status, Status::Info);
 }
 
 #[test]
@@ -111,8 +111,8 @@ fn a_genuine_security_notification_with_a_company_link_is_only_a_note() {
          account at https://myaccount.google.com/security",
     );
     assert_eq!(status(&report, "pressure"), Status::Info);
-    assert_eq!(status(&report, "links"), Status::Ok);
-    assert_eq!(report.verdict.status, Status::Ok, "{:?}", shape(&report));
+    assert_eq!(status(&report, "links"), Status::Info);
+    assert_eq!(report.verdict.status, Status::Info, "{:?}", shape(&report));
 }
 
 #[test]
@@ -286,8 +286,8 @@ fn a_wire_transfer_request_is_only_a_concern_next_to_pressure() {
     let invoice = run(
         "Hi, please find invoice 1042 for $450, due on 30 June. You can pay by wire transfer or card, whichever you prefer. Thanks, Dana",
     );
-    assert_eq!(status(&invoice, "requests"), Status::Ok);
-    assert_eq!(invoice.verdict.status, Status::Ok);
+    assert_eq!(status(&invoice, "requests"), Status::Info);
+    assert_eq!(invoice.verdict.status, Status::Info);
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn genuine_everyday_emails_are_not_flagged() {
             "{email}: {:?}",
             shape(&report)
         );
-        assert_eq!(report.verdict.status, Status::Ok, "{email}");
+        assert_eq!(report.verdict.status, Status::Info, "{email}");
     }
 }
 
@@ -334,8 +334,11 @@ fn more_scams_are_flagged_by_what_they_ask_for() {
 fn a_clean_result_says_what_was_checked_and_not_that_it_is_safe() {
     let report =
         run("Hi Sam, lunch on Friday? I booked the usual place at one, see you there around noon.");
-    assert_eq!(report.verdict.status, Status::Ok);
-    assert_eq!(report.verdict.detail, "Only the pasted email text was checked.");
+    assert_eq!(report.verdict.status, Status::Info);
+    assert_eq!(
+        report.verdict.detail,
+        "Only the pasted email text was checked."
+    );
 }
 
 // =========================
@@ -525,7 +528,7 @@ fn links_are_checked_only_when_their_addresses_were_available_and_read() {
     let html = run(
         "<p>Your order has shipped and will arrive on Tuesday, thanks for shopping with us.</p><a href=\"https://www.amazon.com/progress-tracker/package/1\">Track it</a>",
     );
-    assert_eq!(status(&html, "links"), Status::Ok);
+    assert_eq!(status(&html, "links"), Status::Info);
     assert_eq!(
         card(&html, "links").summary,
         "Checked · no suspicious patterns"
@@ -535,7 +538,7 @@ fn links_are_checked_only_when_their_addresses_were_available_and_read() {
     let plain = run(
         "Your order has shipped and will arrive on Tuesday. Track it at https://www.amazon.com/progress-tracker/package/1 and thanks for shopping with us.",
     );
-    assert_eq!(status(&plain, "links"), Status::Ok);
+    assert_eq!(status(&plain, "links"), Status::Info);
 }
 
 #[test]
@@ -556,7 +559,7 @@ fn words_that_act_as_links_without_enough_addresses_are_limited() {
     let complete = run(
         "Your statement is ready, click here https://www.examplebank.com/statements to view it and thanks for banking with us today.",
     );
-    assert_eq!(status(&complete, "links"), Status::Ok);
+    assert_eq!(status(&complete, "links"), Status::Info);
 }
 
 #[test]
@@ -672,7 +675,7 @@ fn notes_alone_never_change_the_verdict() {
             shape(&report)
         );
     }
-    assert_eq!(report.verdict.status, Status::Ok, "{:?}", shape(&report));
+    assert_eq!(report.verdict.status, Status::Info, "{:?}", shape(&report));
     // Notes are listed, but they do not make the result worse.
     assert!(
         !card(&report, "links")
@@ -744,7 +747,7 @@ fn each_link_is_listed_with_its_own_short_assessment() {
 
     assert_eq!(
         assessment_of(&report, "https://www.amazon.com/orders"),
-        (&Status::Ok, "No problems found")
+        (&Status::Info, "No problems found")
     );
     let (status, text) = assessment_of(&report, "https://paypal.com.account-verify.example/login");
     assert_eq!(status, &Status::Risk);
@@ -1160,4 +1163,70 @@ fn a_failure_never_repeats_the_email() {
     // The command turns any failure into a fixed message that does not contain the text.
     let error = check_email_scam("ok".to_string()).err().unwrap();
     assert!(!error.contains("ok thanks"));
+}
+
+#[test]
+fn short_polite_scams_are_flagged() {
+    let emails = [
+        "Your parcel could not be delivered. Please pay the small redelivery fee to receive it.",
+        "Hi Mum, I dropped my phone and this is my new number. Can you pay a bill for me today?",
+        "Hi Mum, I broke my phone and this is my new number. Can you send me $900 today?",
+        "Your mailbox is full. Click to keep your password and continue receiving email.",
+        "We have a job offer for you. Work from home and earn 300 dollars per day.",
+        "You are eligible for a refund. Click here and enter your details to claim your tax refund.",
+        "I sent a code to your phone by mistake, can you send me the code please?",
+    ];
+    for email in emails {
+        let report = run(email);
+        assert!(
+            matches!(report.verdict.status, Status::Risk | Status::Warning),
+            "{email}: {:?}",
+            shape(&report)
+        );
+    }
+}
+
+#[test]
+fn ordinary_messages_close_to_those_scams_are_not_flagged() {
+    let emails = [
+        "Your one-time code is 482913. Never share it. We will never ask you to reply with the code.",
+        "Your parcel is out for delivery today. The delivery fee was included in your order.",
+        "We are pleased to send you a job offer. You may work from home two days each week.",
+        "Hi Mum, this is my new number. See you on Sunday.",
+        "I lost my phone at the gym but found it again, no need to worry.",
+        "Your tax refund of 120 dollars has been paid into your nominated account.",
+        "Reminder: the assignment is due on Friday. Submit it through the course page.",
+        "If you did not request this, ignore this email and keep your current password.",
+        "If you did not request a reset, ignore this email to keep your password.",
+        "You can pay by card, a small fee applies.",
+        "We confirm your job offer: 7.6 hours a day.",
+        "Your tax refund is on its way. Click to view your notice.",
+        "This is my new number. The tickets were $40.",
+        "You will never be asked to share your one-time code.",
+        "You will not be asked to provide your password.",
+        "Your mailbox is full of my photos, sorry about that. See you soon.",
+        "Your receipt from the cinema. Two tickets, paid by card. Enjoy the film.",
+    ];
+    for email in emails {
+        let report = run(email);
+        assert!(
+            !matches!(report.verdict.status, Status::Risk | Status::Warning),
+            "{email}: {:?}",
+            shape(&report)
+        );
+    }
+}
+
+#[test]
+fn a_not_in_one_sentence_does_not_excuse_a_request_in_the_next() {
+    let report = run("Your payment could not be processed. Please send us your password today.");
+    assert_eq!(status(&report, "requests"), Status::Risk);
+}
+
+#[test]
+fn a_card_that_found_nothing_has_nothing_to_explain() {
+    let report = run(
+        "Thanks for a lovely weekend. I will see you again on Sunday afternoon at the usual place.",
+    );
+    assert_eq!(card(&report, "requests").note, None);
 }

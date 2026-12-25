@@ -140,7 +140,8 @@ pub fn count_of(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("{count} {noun}")
     } else {
-        format!("{count} {noun}s")
+        let ending = if noun.ends_with('s') { "es" } else { "s" };
+        format!("{count} {noun}{ending}")
     }
 }
 

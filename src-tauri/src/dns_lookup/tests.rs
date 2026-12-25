@@ -162,7 +162,7 @@ fn row<'a>(report: &'a DnsReport, id: &str, label: &str) -> &'a Detail {
 #[test]
 fn a_well_set_up_domain_reads_clearly() {
     let report = look_up(&healthy());
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(report.verdict.status, Status::Info);
     assert_eq!(report.verdict.headline, "DNS records found.");
 
     let ids: Vec<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
@@ -171,7 +171,10 @@ fn a_well_set_up_domain_reads_clearly() {
         ["addresses", "mail", "names", "text", "email-security"]
     );
     assert!(
-        report.findings.iter().all(|f| f.status == Status::Ok),
+        report
+            .findings
+            .iter()
+            .all(|f| matches!(f.status, Status::Ok | Status::Info)),
         "{:?}",
         report.findings.iter().map(|f| f.status).collect::<Vec<_>>()
     );
@@ -506,7 +509,7 @@ fn a_missing_dmarc_record_is_only_a_note_when_spf_is_there() {
     assert_eq!(status(&report, "email-security"), Status::Info);
     assert_eq!(card(&report, "email-security").summary, "Not fully set up");
     assert!(card(&report, "email-security").action.is_none());
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(report.verdict.status, Status::Info);
 }
 
 #[test]
@@ -556,7 +559,7 @@ fn one_unanswered_question_is_kept_next_to_what_was_found() {
     let fake = healthy().with(NAME, Kind::Aaaa, Err(Failure::Timeout));
     let report = look_up(&fake);
     // The address card still shows what it found, and says what it could not.
-    assert_eq!(status(&report, "addresses"), Status::Ok);
+    assert_eq!(status(&report, "addresses"), Status::Info);
     assert!(
         card(&report, "addresses")
             .note
@@ -732,7 +735,7 @@ fn nothing_claims_a_domain_is_safe_or_dangerous() {
 #[test]
 fn the_report_is_sent_in_the_shape_the_interface_reads() {
     let json = serde_json::to_value(with_texts(&["v=spf1 -all"], None)).expect("it serialises");
-    assert_eq!(json["verdict"]["status"], "ok");
+    assert_eq!(json["verdict"]["status"], "info");
     let ids: Vec<&str> = json["findings"]
         .as_array()
         .unwrap()
@@ -825,4 +828,56 @@ fn only_a_valid_null_mx_is_reported_as_not_accepting_email() {
     );
     let none = healthy().with(NAME, Kind::Mx, Err(Failure::NoRecords));
     assert_eq!(card(&look_up(&none), "mail").summary, "No mail servers");
+}
+
+#[test]
+fn a_subdomain_takes_its_parents_dmarc_policy() {
+    let fake = Fake::new()
+        .with(
+            "news.example.org",
+            Kind::Txt,
+            Ok(vec![txt("news.example.org", "v=spf1 -all")]),
+        )
+        .with(
+            "_dmarc.example.org",
+            Kind::Txt,
+            Ok(vec![txt(
+                "_dmarc.example.org",
+                "v=DMARC1; p=none; sp=reject",
+            )]),
+        );
+    let report = run(&fake, "news.example.org").unwrap();
+    assert!(
+        row(&report, "email-security", "DMARC")
+            .value
+            .starts_with("Reject")
+    );
+    assert_eq!(
+        row(&report, "email-security", "Policy taken from").value,
+        "example.org"
+    );
+}
+
+#[test]
+fn a_name_with_no_records_is_not_reported_as_found() {
+    let report = run(&Fake::new(), "nothing.example.org").unwrap();
+    assert_eq!(
+        report.verdict.headline,
+        "No DNS records found for this name."
+    );
+}
+
+#[test]
+fn a_policy_on_a_level_in_between_is_not_borrowed() {
+    let fake = Fake::new().with(
+        "_dmarc.b.example.org",
+        Kind::Txt,
+        Ok(vec![txt("_dmarc.b.example.org", "v=DMARC1; p=reject")]),
+    );
+    run(&fake, "a.b.example.org").unwrap();
+    assert!(
+        !fake
+            .questions()
+            .contains(&("_dmarc.b.example.org".to_string(), Kind::Txt))
+    );
 }

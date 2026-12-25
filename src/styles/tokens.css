@@ -57,7 +57,7 @@
   --terminal-border: #4a4f55;
   --terminal-text: #e4e4e4;
   --terminal-muted: #a6a6a6;
-  --terminal-faint: #767676;
+  --terminal-faint: #8c8c8c;
   --terminal-prompt: #6aabb0;
 }
 
@@ -95,7 +95,7 @@
   --terminal-border: #b1bac1;
   --terminal-text: #1d2226;
   --terminal-muted: #48525a;
-  --terminal-faint: #66707a;
+  --terminal-faint: #566069;
   --terminal-prompt: #2f7479;
 }
 

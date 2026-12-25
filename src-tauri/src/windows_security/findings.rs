@@ -587,7 +587,7 @@ fn uac(reading: &Result<Uac, String>) -> Finding {
     };
 
     let mut details = vec![switch(
-        "User Account Control",
+        "Administrator prompts",
         if uac.enabled { "On" } else { "Off" },
         uac.enabled,
     )];
@@ -816,13 +816,13 @@ fn sign_in(reading: &Result<bool, String>) -> Finding {
                  enter a user name and password to use this computer."
                     .to_string(),
             ),
-            vec![switch("Automatic sign-in", "On", true)],
+            vec![switch("Sign-in without a password", "On", true)],
         ),
         Ok(false) => SIGN_IN.finding(
             Status::Ok,
             "Off",
             None,
-            vec![switch("Automatic sign-in", "Off", false)],
+            vec![switch("Sign-in without a password", "Off", false)],
         ),
     }
 }

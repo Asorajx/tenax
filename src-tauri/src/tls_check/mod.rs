@@ -3,7 +3,8 @@
 // Unlike Tenax's offline checks, this one connects to the server the user enters, on port 443.
 // It makes a TLS handshake and nothing more: no web request is sent, nothing is downloaded and
 // no redirect is followed, because the connection is closed once the certificate has been read.
-// The server can see this PC's internet address, as any website can. No other service is contacted.
+// The server can see this PC's internet address, as any website can. Tenax contacts no other
+// service, though Windows may contact certificate authorities while it checks.
 //
 // Windows decides whether the certificate is trusted, through its own secure channel (Schannel),
 // so it follows the same trusted authorities as a browser, including a workplace's. If Windows

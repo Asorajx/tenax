@@ -43,12 +43,12 @@ fn shape(report: &UrlReport) -> Vec<Status> {
 #[test]
 fn a_companys_own_address_is_clean_and_is_read_part_by_part() {
     let report = run("https://www.paypal.com/signin?country=AU&lang=en");
-    assert_eq!(report.verdict.status, Status::Ok, "{:?}", shape(&report));
+    assert_eq!(report.verdict.status, Status::Info, "{:?}", shape(&report));
     assert_eq!(
         report.verdict.headline,
         "No common phishing indicators detected."
     );
-    assert_eq!(shape(&report), [Status::Ok; 4]);
+    assert_eq!(shape(&report), [Status::Info; 4]);
 
     assert_eq!(row(&report, "address", "Scheme"), "https");
     assert_eq!(row(&report, "address", "Site"), "www.paypal.com");
@@ -69,7 +69,7 @@ fn ordinary_addresses_with_other_endings_are_clean() {
         let report = run(url);
         assert_eq!(
             report.verdict.status,
-            Status::Ok,
+            Status::Info,
             "{url}: {:?}",
             shape(&report)
         );
@@ -106,11 +106,11 @@ fn an_address_typed_without_a_scheme_is_read_with_a_note_that_does_not_change_th
             .unwrap()
             .contains("assumed HTTPS")
     );
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(report.verdict.status, Status::Info);
     // Surrounding spaces and a pasted line break are ignored.
     assert_eq!(
         run("  https://www.amazon.com/orders \n").verdict.status,
-        Status::Ok
+        Status::Info
     );
 }
 
@@ -119,10 +119,10 @@ fn a_weak_sign_is_only_a_note_and_never_changes_the_verdict() {
     let http = run("http://old.example.org/page");
     assert_eq!(status(&http, "connection"), Status::Info);
     assert_eq!(card(&http, "connection").summary, "1 note");
-    assert_eq!(http.verdict.status, Status::Ok);
+    assert_eq!(http.verdict.status, Status::Info);
     let ending = run("https://files.example.zip/archive");
     assert_eq!(status(&ending, "connection"), Status::Info);
-    assert_eq!(ending.verdict.status, Status::Ok);
+    assert_eq!(ending.verdict.status, Status::Info);
 }
 
 // =========================
@@ -150,13 +150,13 @@ fn look_alikes_of_well_known_companies_are_strong() {
     }
     // One letter away is only a warning, and a shorter name is not compared that way.
     assert_eq!(run("https://paypall.com").verdict.status, Status::Warning);
-    assert_eq!(run("https://apples.com").verdict.status, Status::Ok);
+    assert_eq!(run("https://apples.com").verdict.status, Status::Info);
 }
 
 #[test]
 fn a_name_that_merely_contains_a_company_is_not_an_imitation() {
     for url in ["https://notpaypal.com", "https://pineapple.example"] {
-        assert_eq!(run(url).verdict.status, Status::Ok, "{url}");
+        assert_eq!(run(url).verdict.status, Status::Info, "{url}");
     }
     // One letter from a company's name is a warning, never a strong sign.
     assert_eq!(
@@ -169,7 +169,7 @@ fn a_name_that_merely_contains_a_company_is_not_an_imitation() {
 fn international_names_are_told_apart_from_imitations() {
     let honest = run("https://m\u{fc}nchen.example.org/plan");
     assert_eq!(status(&honest, "lookalikes"), Status::Info);
-    assert_eq!(honest.verdict.status, Status::Ok);
+    assert_eq!(honest.verdict.status, Status::Info);
     assert_eq!(
         row(&honest, "address", "Site"),
         "münchen.example.org (xn--mnchen-3ya.example.org)"
@@ -245,7 +245,10 @@ fn a_tracking_address_is_limited_and_never_reported_as_clean() {
     assert!(report.verdict.detail.contains("isn't a clean result"));
     // The reason reads naturally for one address.
     let note = card(&report, "destination").note.as_deref().unwrap();
-    assert!(note.contains("Tenax couldn't verify which website this link ultimately opens."), "{note}");
+    assert!(
+        note.contains("Tenax couldn't verify which website this link ultimately opens."),
+        "{note}"
+    );
 }
 
 #[test]
@@ -298,7 +301,7 @@ fn input_that_is_not_a_web_address_is_refused_with_a_clear_reason() {
 #[test]
 fn a_very_long_valid_address_is_handled() {
     let report = run(&format!("https://www.example.com/{}", "a".repeat(3900)));
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert_eq!(report.verdict.status, Status::Info);
 }
 
 // =========================
@@ -332,7 +335,7 @@ fn the_url_checker_agrees_with_the_link_checks_the_email_scam_checker_uses() {
             Status::Risk => Status::Risk,
             Status::Warning => Status::Warning,
             Status::Limited => Status::Limited,
-            _ => Status::Ok,
+            _ => Status::Info,
         };
         assert_eq!(run(url).verdict.status, expected, "{url}");
     }
@@ -474,8 +477,62 @@ fn tracking_and_personal_tags_are_named_without_their_values() {
     assert_eq!(row(&report, "destination", "Tracking tags"), "utm_source");
     assert_eq!(row(&report, "destination", "Personal tags"), "mc_eid");
     // An ordinary parameter is not a tag, and the report never repeats a value.
-    assert!(report.findings.iter().all(|card| {
-        card.details.iter().all(|d| !d.value.contains("jane"))
-    }));
-    assert_eq!(report.verdict.status, Status::Ok);
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|card| { card.details.iter().all(|d| !d.value.contains("jane")) })
+    );
+    assert_eq!(report.verdict.status, Status::Info);
+}
+
+#[test]
+fn company_names_inside_longer_addresses_are_caught() {
+    for url in [
+        "https://commbank-secure-login.com",
+        "https://auspost-redelivery.info",
+        "https://ato-refunds.net",
+        "https://mygov-verify.example",
+        "https://example.com/invoice.pdf.exe",
+    ] {
+        assert_eq!(run(url).verdict.status, Status::Risk, "{url}");
+    }
+    for url in [
+        "https://sites.google.com/view/paypal-verify",
+        "https://example.com/setup.exe",
+    ] {
+        assert_eq!(run(url).verdict.status, Status::Warning, "{url}");
+    }
+}
+
+#[test]
+fn ordinary_names_and_home_network_pages_are_not_flagged() {
+    for url in [
+        "https://www.commbank.com.au/netbank",
+        "https://auspost.com.au/track",
+        "https://www.ato.gov.au/refunds",
+        "https://my.gov.au/en/login",
+        "https://tomato-garden.example",
+        "https://nab-the-bargain.example",
+        "https://an-anz-story.example",
+        "https://sites.google.com/view/chess-club",
+        "https://docs.google.com/document/d/abc",
+        "http://192.168.0.1/",
+        "http://127.0.0.1:8080/",
+        "https://example.com/report.pdf",
+    ] {
+        assert_eq!(run(url).verdict.status, Status::Info, "{url}");
+    }
+}
+
+#[test]
+fn three_letter_courier_names_are_still_caught() {
+    for url in [
+        "https://dhl-express-tracking.example",
+        "https://tracking.dhl.example.net",
+        "https://dhl.xyz",
+        "https://dh1.com",
+    ] {
+        assert_ne!(run(url).verdict.status, Status::Info, "{url}");
+    }
 }

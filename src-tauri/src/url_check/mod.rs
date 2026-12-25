@@ -196,10 +196,10 @@ fn card(
         Some(worst @ (Status::Risk | Status::Warning)) => worst,
         _ if !limits.is_empty() => Status::Limited,
         Some(_) => Status::Info,
-        None => Status::Ok,
+        None => Status::Info,
     };
     let summary = match status {
-        Status::Ok => "Checked · no suspicious patterns".to_string(),
+        Status::Info if issues.is_empty() => "Checked · no suspicious patterns".to_string(),
         Status::Limited => "Limited analysis".to_string(),
         Status::Info => count_of(issues.len(), "note"),
         _ => count_of(issues.len(), "concern"),
@@ -245,7 +245,7 @@ fn card(
 fn address_card(url: Option<&Url>, assumed: bool, started: Instant) -> Finding {
     let (status, summary, details, mut note) = match url {
         Some(url) => (
-            if assumed { Status::Info } else { Status::Ok },
+            Status::Info,
             if assumed {
                 "Read · https assumed"
             } else {
@@ -322,7 +322,7 @@ fn verdict(cards: &[Finding]) -> Verdict {
         }
     } else {
         Verdict {
-            status: Status::Ok,
+            status: Status::Info,
             headline: "No common phishing indicators detected.".to_string(),
             detail: "Only the link address was checked, not the website itself.".to_string(),
         }

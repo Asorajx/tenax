@@ -146,6 +146,48 @@ const BRANDS: &[Brand] = &[
         name: "Facebook",
         domains: &["facebook.com", "fb.com", "meta.com", "instagram.com"],
     },
+    Brand {
+        key: "commbank",
+        name: "CommBank",
+        domains: &["commbank.com.au"],
+    },
+    Brand {
+        key: "westpac",
+        name: "Westpac",
+        domains: &["westpac.com.au"],
+    },
+    Brand {
+        key: "auspost",
+        name: "Australia Post",
+        domains: &["auspost.com.au"],
+    },
+    Brand {
+        key: "mygov",
+        name: "myGov",
+        domains: &["my.gov.au", "mygov.au"],
+    },
+    Brand {
+        key: "anz",
+        name: "ANZ",
+        domains: &["anz.com", "anz.com.au"],
+    },
+    Brand {
+        key: "nab",
+        name: "NAB",
+        domains: &["nab.com.au"],
+    },
+    Brand {
+        key: "ato",
+        name: "the Australian Taxation Office",
+        domains: &["ato.gov.au"],
+    },
+];
+
+// Short names are ordinary words or parts of names too, so they only count next to one of these.
+const SHORT_NAMES: &[&str] = &["anz", "nab", "ato"];
+const BAIT_WORDS: &[&str] = &[
+    "account", "login", "secure", "security", "verify", "refund", "refunds", "payment", "update",
+    "support", "bank", "banking", "tax", "netbank",
 ];
 
 fn brand_of(registered: &str) -> Option<&'static Brand> {
@@ -258,6 +300,13 @@ const REDIRECT_KEYS: &[&str] = &[
     "out",
 ];
 
+// Pages that anyone can make on a well-known company's address.
+const SHARED_PAGES: &[&str] = &["sites.google.com", "forms.gle", "forms.office.com"];
+
+// Files that run when opened.
+const PROGRAM_ENDINGS: &[&str] = &["exe", "msi", "scr", "bat", "cmd", "vbs", "apk", "iso"];
+const DOCUMENT_ENDINGS: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "jpg", "png", "txt"];
+
 // =========================
 // Domains
 // =========================
@@ -367,7 +416,10 @@ fn imitation(registered_domain: &str) -> Option<Imitation> {
         .trim_end_matches('.');
     let (label, _) = idna::domain_to_unicode(ascii_label);
 
-    for brand in BRANDS {
+    for brand in BRANDS
+        .iter()
+        .filter(|brand| !SHORT_NAMES.contains(&brand.key))
+    {
         if label == brand.key {
             // The company's name with a different ending, such as "paypal.xyz".
             return Some(Imitation {
@@ -589,7 +641,7 @@ impl Context {
         } else if let Some(note) = found.first() {
             (Status::Info, note.label.clone())
         } else {
-            (Status::Ok, "No problems found".to_string())
+            (Status::Info, "No problems found".to_string())
         };
         Some(Item {
             url: link.href.trim().to_string(),
@@ -734,6 +786,29 @@ impl Context {
             );
         }
 
+        self.check_path(url);
+
+        // An address on this PC or a home network, such as a router's page, imitates nobody.
+        let front_page = url.path() == "/" && url.query().is_none();
+        let local = front_page
+            && match &host {
+                Host::Ipv4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+                Host::Ipv6(ip) => ip.is_loopback(),
+                Host::Domain(_) => false,
+            };
+        if local {
+            self.add_named(
+                Status::Info,
+                "Address on your own network",
+                shown_host.clone(),
+                "This leads to a device on your own network, not to a website".to_string(),
+            );
+            return Site {
+                host: shown_host,
+                ..Site::default()
+            };
+        }
+
         let domain = match host {
             Host::Domain(domain) => domain,
             Host::Ipv4(_) | Host::Ipv6(_) => {
@@ -807,7 +882,10 @@ impl Context {
                 .chain(own_label.split('-').filter(|_| own_label.contains('-')))
                 .collect();
 
-            if let Some(brand) = BRANDS.iter().find(|brand| parts.contains(&brand.key)) {
+            let bait = parts.iter().any(|part| BAIT_WORDS.contains(part));
+            if let Some(brand) = BRANDS.iter().find(|brand| {
+                parts.contains(&brand.key) && (!SHORT_NAMES.contains(&brand.key) || bait)
+            }) {
                 self.add(
                     Status::Risk,
                     &format!("Looks like {}", brand.name),
@@ -867,6 +945,64 @@ impl Context {
             registered: registered_domain,
             tracking,
             shortened,
+        }
+    }
+
+    // What the part after the site name says about the link.
+    fn check_path(&mut self, url: &Url) {
+        let path = url.path().to_ascii_lowercase();
+        let host = url.host_str().unwrap_or("");
+
+        let file = path.rsplit('/').next().unwrap_or("");
+        let mut endings = file.rsplit('.');
+        if let Some(ending) = endings.next().filter(|_| file.contains('.'))
+            && PROGRAM_ENDINGS.contains(&ending)
+        {
+            // "invoice.pdf.exe" is made to look like a document.
+            let disguised = endings.clone().count() > 1
+                && endings
+                    .next()
+                    .is_some_and(|e| DOCUMENT_ENDINGS.contains(&e));
+            self.add(
+                if disguised {
+                    Status::Risk
+                } else {
+                    Status::Warning
+                },
+                if disguised {
+                    "Program disguised as a document"
+                } else {
+                    "Downloads a program"
+                },
+                format!("The link ends in .{ending}, a file that runs when opened"),
+            );
+        }
+
+        let shared = SHARED_PAGES.contains(&host)
+            || (host == "docs.google.com" && path.starts_with("/forms/"));
+        if shared {
+            let words: Vec<&str> = path.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+            let company = BRANDS.iter().find(|brand| {
+                !SHORT_NAMES.contains(&brand.key)
+                    && !brand.domains.iter().any(|d| host.ends_with(d))
+                    && words.contains(&brand.key)
+            });
+            match company {
+                Some(brand) => self.add(
+                    Status::Warning,
+                    "Company name on a shared page",
+                    format!(
+                        "Anyone can make a page on {host}, and this one names {}",
+                        brand.name
+                    ),
+                ),
+                None => self.add_named(
+                    Status::Info,
+                    "Shared page",
+                    host.to_string(),
+                    "Anyone can make a page on this site, so check who sent the link".to_string(),
+                ),
+            }
         }
     }
 

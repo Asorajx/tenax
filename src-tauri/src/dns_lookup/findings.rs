@@ -27,6 +27,8 @@ pub struct Lookup {
     pub soa: Answer,
     // The text records at _dmarc, where a domain publishes its DMARC policy.
     pub dmarc: Answer,
+    // The domain above this one that the DMARC records came from, when it has none of its own.
+    pub dmarc_parent: Option<String>,
 }
 
 struct Check {
@@ -152,7 +154,7 @@ fn missing(answers: &[(&str, &Answer)]) -> Vec<String> {
         .collect()
 }
 
-fn failed(answer: &Answer) -> bool {
+pub(super) fn failed(answer: &Answer) -> bool {
     matches!(answer, Err(f) if !matches!(f, Failure::NoRecords | Failure::NoSuchDomain))
 }
 
@@ -192,7 +194,7 @@ fn addresses(lookup: &Lookup) -> Card {
     let mut note = missing(&[("IPv4", &lookup.a), ("IPv6", &lookup.aaaa)]);
 
     let (status, summary) = if count > 0 {
-        (Status::Ok, addresses_of(count))
+        (Status::Info, addresses_of(count))
     } else if both_failed {
         (Status::Limited, "Limited analysis".to_string())
     } else {
@@ -258,7 +260,7 @@ fn mail_servers(lookup: &Lookup) -> Card {
         note.push("This domain is configured not to accept incoming email.".to_string());
         (Status::Info, "Does not accept email".to_string())
     } else if !rows.is_empty() {
-        (Status::Ok, count_of(rows.len(), "mail server"))
+        (Status::Info, count_of(rows.len(), "mail server"))
     } else if limited {
         (Status::Limited, "Limited analysis".to_string())
     } else {
@@ -332,7 +334,7 @@ fn name_servers(lookup: &Lookup) -> Card {
         ("Start of authority", &lookup.soa),
     ]);
     let (status, summary) = if !servers.is_empty() {
-        (Status::Ok, count_of(servers.len(), "name server"))
+        (Status::Info, count_of(servers.len(), "name server"))
     } else if limited {
         (Status::Limited, "Limited analysis".to_string())
     } else {
@@ -414,7 +416,7 @@ fn text_records(lookup: &Lookup) -> Card {
     let limited = failed(&lookup.txt);
     let note = missing(&[("Text records", &lookup.txt)]);
     let (status, summary) = if !texts.is_empty() {
-        (Status::Ok, count_of(texts.len(), "text record"))
+        (Status::Info, count_of(texts.len(), "text record"))
     } else if limited {
         (Status::Limited, "Limited analysis".to_string())
     } else {
@@ -458,7 +460,7 @@ fn spf_records(answer: &Answer) -> Vec<&str> {
         .collect()
 }
 
-fn dmarc_records(answer: &Answer) -> Vec<&str> {
+pub(super) fn dmarc_records(answer: &Answer) -> Vec<&str> {
     records(answer)
         .iter()
         .filter_map(|record| match &record.data {
@@ -598,7 +600,14 @@ fn email_security(lookup: &Lookup) -> Card {
             });
         }
         [record] => {
-            let policy = dmarc_tag(record, "p").unwrap_or("").to_ascii_lowercase();
+            // "sp" is the parent's policy for its subdomains, and "p" covers them without it.
+            let policy = lookup
+                .dmarc_parent
+                .as_ref()
+                .and_then(|_| dmarc_tag(record, "sp"))
+                .or_else(|| dmarc_tag(record, "p"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
             let (status, headline, reason) = match policy.as_str() {
                 "reject" => (
                     Status::Ok,
@@ -622,6 +631,9 @@ fn email_security(lookup: &Lookup) -> Card {
                 ),
             };
             rows.push(detail("DMARC", headline).because(reason));
+            if let Some(parent) = &lookup.dmarc_parent {
+                rows.push(detail("Policy taken from", parent.clone()));
+            }
             if let Some(reports) = dmarc_tag(record, "rua") {
                 rows.push(detail("Reports sent to", shorten(reports, MAX_TEXT_SHOWN)));
             }
@@ -737,11 +749,21 @@ pub fn build(lookup: &Lookup) -> (Verdict, Vec<Finding>) {
         .any(|card| card.finding.status == Status::Warning);
     let any_limited = cards.iter().any(|card| card.limited);
 
+    let empty = [&lookup.a, &lookup.aaaa, &lookup.mx, &lookup.ns, &lookup.txt]
+        .iter()
+        .all(|answer| records(answer).is_empty() && !failed(answer));
+
     let verdict = if everything_failed {
         Verdict {
             status: Status::Limited,
             headline: "Lookup limited: the DNS server did not answer.".to_string(),
             detail: "No DNS records could be retrieved, so this says nothing about the domain. Check your connection and try again.".to_string(),
+        }
+    } else if empty {
+        Verdict {
+            status: Status::Info,
+            headline: "No DNS records found for this name.".to_string(),
+            detail: "Your DNS server returned nothing for it. Check the spelling.".to_string(),
         }
     } else if any_points {
         Verdict {
@@ -764,7 +786,7 @@ pub fn build(lookup: &Lookup) -> (Verdict, Vec<Finding>) {
         }
     } else {
         Verdict {
-            status: Status::Ok,
+            status: Status::Info,
             headline: "DNS records found.".to_string(),
             detail: "These are the DNS records returned by your server.".to_string(),
         }

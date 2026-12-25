@@ -601,7 +601,7 @@
 
 .home-recent button {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
@@ -886,6 +886,14 @@
 :root[data-layout="floating"] .text-area {
   border-color: var(--divider-strong);
   background: var(--glass-field);
+}
+
+/* The edge above must not hide which box the keyboard is in. */
+:root[data-layout="floating"] .field input:focus-visible,
+:root[data-layout="floating"] .text-area:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 :root[data-layout="floating"] .field input::placeholder,

@@ -27,6 +27,7 @@ use std::time::Instant;
 use serde::Serialize;
 use url::Url;
 
+use crate::email_scam::links::registered;
 use crate::finding::{Finding, Step, Verdict};
 use findings::Lookup;
 use records::{Failure, Kind, Resolver};
@@ -129,7 +130,24 @@ fn ask(resolver: &dyn Resolver, name: &str) -> Lookup {
             txt: same(),
             soa: same(),
             dmarc: same(),
+            dmarc_parent: None,
         };
+    }
+
+    let mut dmarc = resolver.query(&format!("_dmarc.{name}"), Kind::Txt);
+    let mut dmarc_parent = None;
+    // A subdomain with no policy of its own takes the one from the registered domain above it.
+    // shortcut: asks that one domain rather than walking each level as RFC 9989 does, so records
+    // marked "psd" on a level in between are not seen. Walk the labels if that ever matters.
+    if findings::dmarc_records(&dmarc).is_empty()
+        && !findings::failed(&dmarc)
+        && let Some(parent) = registered(name).filter(|parent| parent != name)
+    {
+        let answer = resolver.query(&format!("_dmarc.{parent}"), Kind::Txt);
+        if findings::failed(&answer) || !findings::dmarc_records(&answer).is_empty() {
+            dmarc = answer;
+            dmarc_parent = Some(parent);
+        }
     }
 
     Lookup {
@@ -139,7 +157,8 @@ fn ask(resolver: &dyn Resolver, name: &str) -> Lookup {
         ns: resolver.query(name, Kind::Ns),
         txt: resolver.query(name, Kind::Txt),
         soa: resolver.query(name, Kind::Soa),
-        dmarc: resolver.query(&format!("_dmarc.{name}"), Kind::Txt),
+        dmarc,
+        dmarc_parent,
     }
 }
 

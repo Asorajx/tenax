@@ -30,6 +30,9 @@ jobs:
       - name: Build the interface
         run: npm run build
 
+      - name: Test the interface rules
+        run: npm test
+
       - name: Test the Rust code
         run: cargo test
         working-directory: src-tauri

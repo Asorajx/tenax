@@ -173,12 +173,12 @@ fn wording_card(wording: Wording, extra_notes: Vec<String>) -> Card {
     } = wording;
 
     let status = match (found.is_empty(), limit) {
-        (true, None) => Status::Ok,
+        (true, None) => Status::Info,
         (true, Some(_)) => Status::Limited,
         (false, _) => status,
     };
     let summary = match status {
-        Status::Ok => "Checked · no suspicious patterns".to_string(),
+        Status::Info if found.is_empty() => "Checked · no suspicious patterns".to_string(),
         Status::Limited => "Limited analysis".to_string(),
         _ => {
             let counted = if status == Status::Info {
@@ -198,7 +198,7 @@ fn wording_card(wording: Wording, extra_notes: Vec<String>) -> Card {
         .flatten();
 
     let mut note = Vec::new();
-    if status == Status::Info && !context.is_empty() {
+    if status == Status::Info && !found.is_empty() && !context.is_empty() {
         note.push(context.to_string());
     }
     note.extend(limit.map(str::to_string));
@@ -255,9 +255,10 @@ fn links_card(
         );
     } else if !content.is_html && references > found {
         limits.push(format!(
-            "The text points at {} in words, such as \"click here\", but only {} included. Paste the full message source to check the rest.",
+            "The text points at {} in words, such as \"click here\", but only {} {} included. Paste the full message source to check the rest.",
             count_of(references, "link"),
-            count_of(found, "address").replace(" address", if found == 1 { " address is" } else { " addresses are" }),
+            count_of(found, "address"),
+            if found == 1 { "is" } else { "are" },
         ));
     }
     let limited = !limits.is_empty();
@@ -271,7 +272,6 @@ fn links_card(
         Some(worst @ (Status::Risk | Status::Warning)) => worst,
         _ if limited => Status::Limited,
         Some(_) => Status::Info,
-        None if report.analysed > 0 => Status::Ok,
         None => Status::Info,
     };
 
@@ -289,8 +289,8 @@ fn links_card(
             }
         }
         Status::Limited => "Limited analysis".to_string(),
-        Status::Ok => "Checked · no suspicious patterns".to_string(),
         _ if found == 0 => "No links found in this text".to_string(),
+        _ if report.issues.is_empty() => "Checked · no suspicious patterns".to_string(),
         _ => format!("{} to note", count_of(report.issues.len(), "thing")),
     };
 
@@ -527,7 +527,7 @@ pub fn verdict(cards: &[Card]) -> Verdict {
         }
     } else {
         Verdict {
-            status: Status::Ok,
+            status: Status::Info,
             headline: "No common scam indicators detected.".to_string(),
             detail: "Only the pasted email text was checked.".to_string(),
         }

@@ -27,6 +27,13 @@ pub enum Group {
 enum Rule {
     // Any of these phrases.
     Phrases(&'static [&'static str]),
+    // Any of these phrases, unless a word like "never" comes just before it.
+    Requests(&'static [&'static str]),
+    // A phrase from each list, so that neither is flagged on its own.
+    Both {
+        first: &'static [&'static str],
+        second: &'static [&'static str],
+    },
     // One of the verbs shortly before one of the objects, such as "send us your password".
     Ask {
         objects: &'static [&'static str],
@@ -55,6 +62,11 @@ pub struct Found {
     pub category: &'static Category,
     pub phrases: Vec<String>,
 }
+
+// Stands for a money sign, so that "send me $900" can be matched as a phrase.
+const MONEY: &str = "moneyamount";
+// Stands for the end of a sentence, so that a "not" in one does not reach into the next.
+const SENTENCE_END: &str = "sentenceend";
 
 const SLOW_DOWN: &str = "Do not act on the deadline. Contact the organisation using a number or \
                          website you already trust.";
@@ -303,6 +315,144 @@ static CATEGORIES: &[Category] = &[
             "outstanding balance",
         ]),
     },
+    Category {
+        name: "Asks for a fee to release something",
+        why: "A small fee for a parcel or a payment is a common way to collect card details",
+        advice: "Do not pay through this email. Check with the company on its own website or app.",
+        weight: Weight::Strong,
+        group: Group::Requests,
+        rule: Rule::Both {
+            first: &[
+                "parcel",
+                "package",
+                "delivery",
+                "redelivery",
+                "shipment",
+                "customs",
+            ],
+            second: &["redelivery fee", "customs fee", "release fee", "small fee"],
+        },
+    },
+    Category {
+        name: "New number and a request for money",
+        why: "Scammers pose as family members with a new phone and then ask for money",
+        advice: "Call the person on the number you already have before sending anything.",
+        weight: Weight::Strong,
+        group: Group::Requests,
+        rule: Rule::Both {
+            first: &[
+                "new number",
+                "new phone number",
+                "lost my phone",
+                "broke my phone",
+                "dropped my phone",
+                "phone is broken",
+            ],
+            second: &[
+                "pay a bill",
+                "can you pay",
+                "pay for me",
+                "send money",
+                "send me money",
+                "lend me",
+                "can i borrow",
+                "can you transfer",
+                "can you send moneyamount",
+                "send me moneyamount",
+            ],
+        },
+    },
+    Category {
+        name: "Asks for a code that was sent to you",
+        why: "A code sent to you is for you alone, and scammers use it to take over accounts",
+        advice: NEVER_SEND,
+        weight: Weight::Strong,
+        group: Group::Requests,
+        rule: Rule::Requests(&[
+            "send me the code",
+            "send me that code",
+            "send me the 6-digit code",
+            "send the code to me",
+            "send the code back",
+            "text me the code",
+            "reply with the code",
+            "forward me the code",
+            "forward the code",
+            "tell me the code",
+        ]),
+    },
+    Category {
+        name: "Asks you to keep your mailbox open",
+        why: "A full mailbox or expiring password is a common excuse to steal email logins",
+        advice: "Do not use the links in this email. Sign in to your email the way you usually do.",
+        weight: Weight::Strong,
+        group: Group::Requests,
+        rule: Rule::Both {
+            first: &[
+                "keep your password",
+                "keep the same password",
+                "retain your password",
+            ],
+            second: &[
+                "mailbox",
+                "webmail",
+                "email account",
+                "password expires",
+                "password will expire",
+            ],
+        },
+    },
+    Category {
+        name: "Offers easy money",
+        why: "Jobs that pay well for little work are used to take money or move stolen money",
+        advice: "Do not pay to start a job or move money for anyone. Check the employer yourself.",
+        weight: Weight::Strong,
+        group: Group::Other,
+        rule: Rule::Both {
+            first: &[
+                "work from home",
+                "working from home",
+                "part-time job",
+                "online job",
+                "remote job",
+                "job offer",
+            ],
+            second: &[
+                "dollars per day",
+                "dollars a day",
+                "daily pay",
+                "daily income",
+                "easy money",
+                "earn up to",
+                "whatsapp",
+                "telegram",
+            ],
+        },
+    },
+    Category {
+        name: "Offers a tax refund",
+        why: "A surprise refund is used to collect bank and card details",
+        advice: "Check refunds by signing in to the tax office yourself, not through a link.",
+        weight: Weight::Strong,
+        group: Group::Other,
+        rule: Rule::Both {
+            first: &[
+                "tax refund",
+                "eligible for a refund",
+                "refund is waiting",
+                "refund is pending",
+            ],
+            second: &[
+                "bank details",
+                "card details",
+                "enter your",
+                "submit your",
+                "claim your",
+                "click to claim",
+                "verify your",
+            ],
+        },
+    },
     // Other signs
     Category {
         name: "Generic greeting",
@@ -394,7 +544,18 @@ const NEGATIONS: &[&str] = &[
 fn negated(words: &[&str], verb_at: usize) -> bool {
     words[verb_at.saturating_sub(NEGATION_REACH)..verb_at]
         .iter()
+        .rev()
+        .take_while(|&&word| word != SENTENCE_END)
         .any(|word| NEGATIONS.contains(word))
+}
+
+// The text with its sentence ends and money signs written as words.
+fn marked(text: &str) -> String {
+    let mut out = text.replace(['$', '£', '€'], &format!(" {MONEY} "));
+    for end in [". ", ".\n", ".\r", "! ", "? "] {
+        out = out.replace(end, &format!(" {SENTENCE_END} "));
+    }
+    out
 }
 
 fn ask(words: &[&str], objects: &[&str], verbs: &[&str]) -> Vec<String> {
@@ -442,14 +603,41 @@ fn phrases(words: &[&str], list: &[&str]) -> Vec<String> {
         .collect()
 }
 
+// The phrases that are present and not turned around by a word like "never".
+fn requests(words: &[&str], list: &[&str]) -> Vec<String> {
+    list.iter()
+        .filter(|phrase| {
+            find_phrase(words, &tokens(phrase))
+                .into_iter()
+                .any(|at| !negated(words, at))
+        })
+        .map(|phrase| (*phrase).to_string())
+        .collect()
+}
+
+fn both(words: &[&str], first: &[&str], second: &[&str]) -> Vec<String> {
+    let (mut found, also) = (requests(words, first), requests(words, second));
+    if found.is_empty() || also.is_empty() {
+        return Vec::new();
+    }
+    found.extend(
+        also.into_iter()
+            .map(|phrase| phrase.replace(MONEY, "money")),
+    );
+    found
+}
+
 // Every kind of wording found in the text, in a fixed order.
 pub fn scan(text: &str) -> Vec<Found> {
-    let words = tokens(text);
+    let marked = marked(text);
+    let words = tokens(&marked);
     CATEGORIES
         .iter()
         .filter_map(|category| {
             let mut found = match &category.rule {
                 Rule::Phrases(list) => phrases(&words, list),
+                Rule::Requests(list) => requests(&words, list),
+                Rule::Both { first, second } => both(&words, first, second),
                 Rule::Ask { objects, verbs } => ask(&words, objects, verbs),
                 Rule::Payment { objects, verbs } => payment(&words, objects, verbs),
             };

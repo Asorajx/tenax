@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { MAX_LENGTH } from "../app/passwordAnalysis";
 
 /* =========================
@@ -18,10 +18,10 @@ interface PasswordFieldProps {
 export default function PasswordField({ value, onChange, onSubmit, children }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
 
-  function clear() {
-    onChange("");
-    setVisible(false);
-  }
+  /* An emptied box goes back to hiding what is typed. */
+  useEffect(() => {
+    if (!value) setVisible(false);
+  }, [value]);
 
   return (
     <form
@@ -55,7 +55,7 @@ export default function PasswordField({ value, onChange, onSubmit, children }: P
         </span>
       </button>
       {value && (
-        <button type="button" className="button" onClick={clear}>
+        <button type="button" className="button" onClick={() => onChange("")}>
           Clear
         </button>
       )}

@@ -1,5 +1,6 @@
 import type { MatchExtended, ZxcvbnFactory, ZxcvbnResult } from "@zxcvbn-ts/core";
-import type { Finding, FindingStatus } from "../components/Finding";
+import type { Finding } from "../components/Finding";
+import { rateGuessingTime, RECOMMENDED_LENGTH } from "./passwordRating";
 
 /* =========================
    Password Analysis
@@ -65,8 +66,6 @@ function describe(match: MatchExtended) {
   }
 }
 
-const STATUS_BY_SCORE: FindingStatus[] = ["risk", "risk", "warning", "ok", "ok"];
-
 function capitalise(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -85,27 +84,29 @@ function characterTypes(password: string) {
 /* Turns the estimator's result into findings. No score is shown, only what was found. */
 function toFindings(password: string, result: ZxcvbnResult, ms: number): Finding[] {
   const times = result.crackTimes;
-  const status = STATUS_BY_SCORE[result.score];
+  /* The card's time assumes the site stores passwords well, which is the kinder case. */
+  const shown = times.offlineSlowHashingXPerSecond;
+  const status = rateGuessingTime(shown.seconds);
+  const advice = [...result.feedback.suggestions];
+  if (!advice.length && status !== "info") advice.push("Make it longer. Several unrelated words are easier to remember than symbols.");
+  if (password.length < RECOMMENDED_LENGTH) advice.push(`Use at least ${RECOMMENDED_LENGTH} characters if it is the only thing protecting an account.`);
   const patterns = result.sequence.filter((match) => PATTERNS.includes(match.pattern));
 
   const guessing: Finding = {
     id: "guessing",
     status,
     title: "Guessing time",
-    summary: `Could take ${times.offlineFastHashingXPerSecond.display} to guess`,
+    summary: `Could take ${shown.display} to guess`,
     checked: "I estimated how many guesses it would take to find this password.",
     why: "A password that takes few guesses can be broken quickly if stored passwords leak from a site.",
-    action: result.feedback.suggestions.length
-      ? result.feedback.suggestions.join(" ")
-      : status === "ok"
-        ? undefined
-        : "Make it longer. Several unrelated words are easier to remember than symbols.",
+    action: advice.join(" ") || undefined,
+    note: "These are estimates. A password that has already leaked, or is reused elsewhere, can be tried at once.",
     details: [
       { label: "Length", value: `${password.length} characters` },
       { label: "Character types", value: characterTypes(password) },
-      { label: "Online, rate-limited", value: capitalise(times.onlineThrottlingXPerHour.display) },
-      { label: "Offline, slow hash", value: capitalise(times.offlineSlowHashingXPerSecond.display) },
-      { label: "Offline, fast hash", value: capitalise(times.offlineFastHashingXPerSecond.display) },
+      { label: "Typed into a website", value: capitalise(times.onlineThrottlingXPerHour.display), reason: "Guesses at the sign-in page, limited to about 100 an hour" },
+      { label: "Stolen, stored well", value: capitalise(times.offlineSlowHashingXPerSecond.display), reason: "The site's password list is stolen but slow to guess against, about 10,000 a second. The rating uses this" },
+      { label: "Stolen, stored badly", value: capitalise(times.offlineFastHashingXPerSecond.display), reason: "The list is stolen and fast to guess against, about 10 billion a second" },
     ],
     steps: [
       {
@@ -122,18 +123,18 @@ function toFindings(password: string, result: ZxcvbnResult, ms: number): Finding
 
   const found: Finding = {
     id: "patterns",
-    status: result.feedback.warning ? "warning" : patterns.length ? "info" : "ok",
+    status: result.feedback.warning ? "warning" : "info",
     title: "Patterns found",
     summary:
       result.feedback.warning ?? (patterns.length ? `${patterns.length} common ${patterns.length === 1 ? "pattern" : "patterns"} found` : "No common patterns found"),
     checked: "I looked for common words, keyboard runs, repeats, sequences and dates.",
     why: "Guessing tools try these patterns first, so each one makes the password easier to find.",
-    details: patterns.map((match) => {
+    details: patterns.length ? patterns.map((match) => {
       const { name, why } = describe(match);
       /* Only the position is shown, so the password itself is never written out on screen. */
       const where = match.i === match.j ? `character ${match.i + 1}` : `characters ${match.i + 1} to ${match.j + 1}`;
       return { label: `${name} · ${where}`, value: why };
-    }),
+    }) : undefined,
   };
 
   return [guessing, found];

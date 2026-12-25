@@ -225,7 +225,7 @@ pub fn authentication(headers: &Headers) -> Finding {
             "Sender checks passed, but their source is not confirmed",
         )
     } else if passed.contains(&"DMARC") || passed.len() >= 2 {
-        (Status::Ok, "Sender authentication passed")
+        (Status::Info, "The headers report a pass")
     } else {
         (Status::Info, "Only one sender check passed")
     };
@@ -522,7 +522,7 @@ pub fn identity(headers: &Headers) -> Finding {
             "Return-Path uses a different domain".to_string(),
         )
     } else {
-        (Status::Ok, "Sender addresses match".to_string())
+        (Status::Info, "Sender addresses match".to_string())
     };
 
     // The advice names the actual concern, so it differs for each kind of difference.
@@ -633,13 +633,13 @@ mod tests {
     }
 
     #[test]
-    fn all_checks_passing_is_ok() {
+    fn all_checks_passing_is_only_a_report() {
         let headers = parse(
             "Received: from a.example by mx.example.net; x
 From: a@example.com
 Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=a@example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com",
         );
-        assert_eq!(authentication(&headers).status, Status::Ok);
+        assert_eq!(authentication(&headers).status, Status::Info);
     }
 
     #[test]
@@ -676,11 +676,11 @@ Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=a@example.com; dk
     }
 
     #[test]
-    fn matching_addresses_are_ok() {
+    fn matching_addresses_are_a_note() {
         let headers = parse(
             "From: Alice <alice@example.com>\nReply-To: alice@example.com\nReturn-Path: <bounce@mail.example.com>",
         );
-        assert_eq!(identity(&headers).status, Status::Ok);
+        assert_eq!(identity(&headers).status, Status::Info);
     }
 
     #[test]
@@ -726,8 +726,8 @@ From: a@example.com
 Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=a@example.com; dkim=none; dmarc=pass header.from=example.com",
         );
         let finding = authentication(&headers);
-        assert_eq!(finding.status, Status::Ok);
-        assert_eq!(finding.summary, "Sender authentication passed");
+        assert_eq!(finding.status, Status::Info);
+        assert_eq!(finding.summary, "The headers report a pass");
         assert_eq!(finding.action, None);
         let note = finding.note.unwrap();
         assert!(note.contains("SPF and DMARC passed according to the headers."));
@@ -899,7 +899,7 @@ Reply-To: b@elsewhere.net",
         let finding = authentication(&message(
             "From: a@example.net\nAuthentication-Results: mx.example.net; spf=pass smtp.mailfrom=b@amazonses.com; dkim=pass header.d=example.net",
         ));
-        assert_eq!(finding.status, Status::Ok);
+        assert_eq!(finding.status, Status::Info);
     }
 
     #[test]
@@ -946,7 +946,7 @@ Reply-To: b@elsewhere.net",
         let finding = authentication(&parse(
             "From: a@example.net\nAuthentication-Results: spf=pass smtp.mailfrom=a@example.net; dkim=pass header.d=example.net; dmarc=pass action=none header.from=example.net",
         ));
-        assert_eq!(finding.status, Status::Ok);
+        assert_eq!(finding.status, Status::Info);
         assert_eq!(row(&finding, "Recorded by"), None);
     }
 

@@ -125,9 +125,10 @@ export default function App() {
     if (tool?.id === "tls-check") return <TlsCertificate tool={tool} />;
     if (tool?.id === "email-scam") return <EmailScam tool={tool} onAnalyseUrl={analyseUrl} />;
     if (tool?.id === "email-headers") return <EmailHeaders tool={tool} />;
-    if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} onCheckStrength={(password) => sendTo("password-strength", password)} />;
+    if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} active={id === page} onCheckStrength={(password) => sendTo("password-strength", password)} />;
     if (tool?.id === "password-strength") return <PasswordStrength
           tool={tool}
+          active={id === page}
           handoff={handoff?.tool === "password-strength" ? handoff : null}
           onHandoffUsed={clearHandoff}
         />;

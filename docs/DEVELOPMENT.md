@@ -55,6 +55,7 @@ Other useful commands:
 ```bash
 npm run dev         # run only the interface in a browser
 npm run build       # type-check and build the interface
+npm test            # test the interface rules
 npm run tauri build # build the Windows installer
 ```
 

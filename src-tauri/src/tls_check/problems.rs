@@ -74,6 +74,11 @@ fn reason(code: Option<u32>) -> Reason {
     }
 }
 
+// Whether a code says Windows judged the certificate, as opposed to the connection failing.
+pub fn is_refusal(code: Option<u32>) -> bool {
+    reason(code) != Reason::Other
+}
+
 // Every problem found, most serious first. A certificate Windows rejected always has at least one.
 pub fn find(cert: &CertInfo, host: &str, code: Option<u32>, now: i64) -> Vec<Problem> {
     let windows = reason(code);

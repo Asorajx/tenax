@@ -68,7 +68,7 @@ The current implementation does not provide:
 | FR-05 | Refuse images over 10 MB or 40 million pixels, and limit QR decoding to 5 seconds. |
 | FR-06 | Never show a Wi-Fi password or two-factor secret found in a QR code. |
 | FR-07 | Review an email's text for common scam indicators. |
-| FR-08 | Read SPF, DKIM, DMARC and routing information from raw email headers of up to 1 MB. |
+| FR-08 | Read SPF, DKIM, DMARC and routing information from raw email headers of up to 200,000 characters. |
 | FR-09 | Look up the DNS records of a domain. |
 | FR-10 | Show what kind of address an IP address is, and look up its owner and location only when the user asks. |
 | FR-11 | Check a site's TLS certificate and explain what is wrong with it, if anything. |
@@ -78,21 +78,21 @@ The current implementation does not provide:
 | FR-15 | Keep network access off at start, send every outside connection through one switch, and cancel running work when it is turned off. |
 | FR-16 | Show every result as a finding with a status, what was checked, why it matters, what to do, and expandable technical details. |
 | FR-17 | Show a privacy note and a limits note on every tool. |
-| FR-18 | Keep each tool's results while switching pages, and discard them when the app closes. |
+| FR-18 | Keep each tool's results while switching pages, and discard them when the app closes. Passwords and their results are cleared on leaving the page. |
 
 ### 3.2 Non-Functional Requirements
 
 | ID | Category | Requirement |
 |---|---|---|
 | NFR-01 | Privacy | Passwords are never stored or sent in plain text. |
-| NFR-02 | Privacy | No accounts, cloud storage or database. Only the theme and the log view are saved, on the device. |
+| NFR-02 | Privacy | No accounts, cloud storage or database. Only the theme and the log view are saved, on the device. The web view's form history is switched off. |
 | NFR-03 | Security | QR code contents are treated as untrusted and are never opened, followed or run. |
-| NFR-04 | Security | Tauri capabilities limit which backend commands the interface can call. |
+| NFR-04 | Security | Tauri capabilities and a content security policy limit what the interface can reach. The app's own commands are all available to its single window. |
 | NFR-05 | Responsiveness | QR decoding runs in a worker, so a difficult picture cannot freeze the page. |
 | NFR-06 | Usability | Light, dark and system themes, keyboard shortcuts, keyboard navigation and a responsive layout. |
 | NFR-07 | Compatibility | Runs on Windows 10 and 11. |
 | NFR-08 | Maintainability | Windows and network code is kept apart from the code that writes findings, so findings can be tested with made-up values. |
-| NFR-09 | Maintainability | Type-checking, the build and the Rust tests run on every push and pull request. |
+| NFR-09 | Maintainability | Type-checking, the build and the tests run on every push and pull request. |
 
 ## 4. Setup & Design
 
@@ -119,7 +119,7 @@ Tenax is two programs in one window, joined by Tauri.
 - The backend is written in Rust. It reads Windows settings, makes network calls, and turns raw values into findings.
 - Every tool returns results in one shared shape, defined in `finding.rs`, so the interface can show any tool's results the same way.
 - The list of tools in `tools.ts` is the single source for the navigation, the Home page, the shortcuts, and each tool's privacy and limits text.
-- Tauri capabilities limit what the interface is allowed to ask the backend to do.
+- Tauri capabilities and a content security policy limit what the interface can reach. The app's own commands are all available to its single window.
 
 ### 4.3 Design Decisions
 
@@ -143,11 +143,11 @@ The Rust code is split so that the part that talks to Windows or the network is 
 
 Each tool has a privacy note and a limits note, written alongside the tool rather than added afterwards.
 
-GitHub Actions runs type-checking, the build, and the Rust tests on Windows for every push and pull request. Releases are made by pushing a version tag, which builds the installer and attaches it to a draft release that is published by hand.
+GitHub Actions runs type-checking, the build, and the tests on Windows for every push and pull request. Releases are made by pushing a version tag, which builds the installer and attaches it to a draft release that is published by hand.
 
 ## 6. Testing & Findings
 
-Tenax includes automated Rust tests for its tools, covering findings, parsing, and the analysis of addresses, emails, QR code contents, and DNS and IP data.
+Tenax includes automated Rust tests for its tools, covering findings, parsing, and the analysis of addresses, emails, QR code contents, and DNS and IP data. A small set of Node tests covers the password rating (`npm test`).
 
 The tests sit next to the code of each tool in [src-tauri/src](../src-tauri/src). See [DEVELOPMENT.md](DEVELOPMENT.md) for how to run them.
 

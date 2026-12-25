@@ -1,6 +1,8 @@
 // Reads raw email headers into fields and pulls out the parts the findings need.
 // There is no Windows or network code here, so every case can be tested with pasted text.
 
+use crate::email_scam::links::registered;
+
 // The header fields of one message, in the order they appear.
 pub struct Headers {
     fields: Vec<(String, String)>,
@@ -210,16 +212,19 @@ pub fn authserv_id(header: &str) -> Option<String> {
         .map(str::to_lowercase)
 }
 
-// Whether two server names look like they belong to the same provider, such as
-// "mx.google.com" and "smtp.google.com". Only the last two parts of the names are compared,
-// so this is a rough check and not proof.
+// Whether two server names belong to the same registered domain, such as "mx.google.com" and
+// "smtp.google.com". The public suffix list handles endings like "com.au". This is a rough
+// check and not proof, since the sender can write a Received header too.
 pub fn related_hosts(a: &str, b: &str) -> bool {
-    let tail = |host: &str| {
-        let host = host.trim_matches(['[', ']']);
-        let parts: Vec<&str> = host.rsplit('.').take(2).collect();
-        (parts.len() == 2).then(|| parts.join("."))
+    let domain = |host: &str| {
+        registered(
+            &host
+                .trim_matches(['[', ']'])
+                .trim_end_matches('.')
+                .to_ascii_lowercase(),
+        )
     };
-    matches!((tail(a), tail(b)), (Some(x), Some(y)) if x == y)
+    matches!((domain(a), domain(b)), (Some(x), Some(y)) if x == y)
 }
 
 // The SPF result from a Received-SPF header, which starts with the result, such as "pass".
@@ -400,5 +405,17 @@ mod tests {
             received_spf("Pass (google.com: domain of a@b.com designates 1.2.3.4)").as_deref(),
             Some("pass")
         );
+    }
+}
+
+#[cfg(test)]
+mod domain_tests {
+    use super::related_hosts;
+
+    #[test]
+    fn servers_match_by_registered_domain_and_not_by_a_shared_ending() {
+        assert!(related_hosts("mx.google.com", "smtp.google.com"));
+        assert!(related_hosts("mx.example.com.au", "mail.example.com.au"));
+        assert!(!related_hosts("mx.attacker.com.au", "mail.example.com.au"));
     }
 }

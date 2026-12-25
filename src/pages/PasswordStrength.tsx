@@ -14,20 +14,27 @@ import ToolPage from "../components/ToolPage";
 const VERDICTS = {
   risk: "This password is easy to guess.",
   warning: "This password could be guessed with some effort.",
-  ok: "No obvious weaknesses found.",
+  info: "No obvious weaknesses found.",
 } as const;
 
 interface PasswordStrengthProps {
   tool: Tool;
+  /* Whether this page is the one showing. */
+  active: boolean;
   /* A password sent from another tool. It is entered once, then cleared from the app. */
   handoff: { value: string } | null;
   onHandoffUsed: () => void;
 }
 
-export default function PasswordStrength({ tool, handoff, onHandoffUsed }: PasswordStrengthProps) {
+export default function PasswordStrength({ tool, active, handoff, onHandoffUsed }: PasswordStrengthProps) {
   const [password, setPassword] = useState("");
   const [analyser, setAnalyser] = useState<Analyser | null>(null);
   const [failed, setFailed] = useState(false);
+
+  /* A password is not kept once you leave the page. */
+  useEffect(() => {
+    if (!active) setPassword("");
+  }, [active]);
 
   /* A password sent from another tool is entered here. */
   useEffect(() => {
@@ -48,7 +55,7 @@ export default function PasswordStrength({ tool, handoff, onHandoffUsed }: Passw
   );
 
   const status = findings[0]?.status;
-  const verdict = status === "risk" || status === "warning" || status === "ok" ? VERDICTS[status] : "";
+  const verdict = status === "risk" || status === "warning" || status === "info" ? VERDICTS[status] : "";
 
   return (
     <ToolPage tool={tool} info={<p>{tool.privacy}</p>}>
