@@ -27,6 +27,27 @@ const MAX_PATH_SHOWN: usize = 60;
 pub struct UrlReport {
     pub verdict: Verdict,
     pub findings: Vec<Finding>,
+    // The address split up for display. Left out when it could not be read.
+    pub breakdown: Option<Breakdown>,
+}
+
+#[derive(Serialize)]
+pub struct Breakdown {
+    // The server a browser would connect to.
+    pub host: String,
+    // The part of the host that somebody registered and controls.
+    pub registered: Option<String>,
+    pub parts: Vec<Part>,
+    pub parameters: Vec<Detail>,
+    pub notes: Vec<String>,
+}
+
+// One piece of the address. "flag" is set only for a warning or a risk found in that piece.
+#[derive(Serialize)]
+pub struct Part {
+    pub kind: &'static str,
+    pub text: String,
+    pub flag: Option<Status>,
 }
 
 // Called from the interface with invoke("check_url", { url }).
@@ -44,6 +65,51 @@ pub fn check_url(url: String) -> Result<UrlReport, String> {
 // =========================
 // Reading the address
 // =========================
+
+// Undoes the usual ways of writing a link so that it cannot be clicked, such as
+// "hxxp://example[.]com". Brackets that only appear later in the path are left alone.
+fn refang(input: &str) -> Option<String> {
+    const MARKS: &[(&str, &str)] = &[
+        ("[.]", "."),
+        ("(.)", "."),
+        ("{.}", "."),
+        ("[dot]", "."),
+        ("[DOT]", "."),
+        ("[://]", "://"),
+        ("[:]", ":"),
+    ];
+    let lower = input.to_ascii_lowercase();
+    let host_from = lower.find("://").map_or(0, |at| at + 3);
+    let host_to = lower[host_from..]
+        .find('/')
+        .map_or(input.len(), |at| host_from + at);
+    let hxxp = lower.starts_with("hxxp");
+    if !hxxp
+        && !MARKS
+            .iter()
+            .any(|(mark, _)| input[..host_to].contains(mark))
+    {
+        return None;
+    }
+
+    let mut plain = input.to_string();
+    if hxxp {
+        plain.replace_range(..4, "http");
+    }
+    for (mark, real) in MARKS {
+        plain = plain.replace(mark, real);
+    }
+    Some(plain)
+}
+
+// Takes off the angle brackets that emails and documents often put around a link.
+fn unwrap(input: &str) -> &str {
+    let input = input.trim();
+    input
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .map_or(input, str::trim)
+}
 
 // Turns what was typed into an address to check, adding https:// when no scheme was given.
 // The second value says whether that was done.
@@ -121,6 +187,148 @@ fn parts(url: &Url) -> Vec<Detail> {
         rows.push(detail("Parameters", count_of(parameters, "parameter")));
     }
     rows
+}
+
+// =========================
+// Breakdown
+// =========================
+
+// Characters that are invisible or change the direction of text are shown as a mark instead.
+fn visible(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}' => '\u{FFFD}',
+            c if c.is_control() => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
+}
+
+// Splits the address into the pieces shown on screen and marks the ones with a concern. The
+// address without its query shows which concerns belong to the address itself; the rest come
+// from something written into the query.
+fn breakdown(address: &str, url: &Url, report: &Report, notes: Vec<String>) -> Option<Breakdown> {
+    let host = url.host_str()?.to_string();
+    let registered = match url.host() {
+        Some(Host::Domain(domain)) => registered(domain),
+        _ => None,
+    };
+    let subdomain = registered
+        .as_deref()
+        .and_then(|r| host.strip_suffix(r))
+        .unwrap_or("")
+        .to_string();
+
+    let alone = links::analyse(
+        &[RawLink {
+            href: address
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(address)
+                .to_string(),
+            shown: None,
+        }],
+        &[],
+        "",
+    );
+    let concern = |issue: &Issue| matches!(issue.status, Status::Risk | Status::Warning);
+    let in_brand =
+        !subdomain.is_empty() && links::names_brand(&idna::domain_to_unicode(&subdomain).0);
+    let part_of = |label: &str| match label {
+        "Hides the real destination" => "user",
+        "Program disguised as a document"
+        | "Downloads a program"
+        | "Company name on a shared page" => "path",
+        label if in_brand && (label.starts_with("Looks like") || label == "Mixed alphabets") => {
+            "subdomain"
+        }
+        _ => "domain",
+    };
+    // Status is ordered with the most serious first.
+    let flag = |kind: &str| {
+        alone
+            .issues
+            .iter()
+            .filter(|issue| concern(issue) && part_of(&issue.label) == kind)
+            .map(|issue| issue.status)
+            .min()
+    };
+    let query_flag = report
+        .issues
+        .iter()
+        .filter(|issue| {
+            concern(issue)
+                && !alone
+                    .issues
+                    .iter()
+                    .any(|own| own.label == issue.label && own.value == issue.value)
+        })
+        .map(|issue| issue.status)
+        .min();
+
+    let mut parts = Vec::new();
+    let mut part = |kind: &'static str, text: String, flag: Option<Status>| {
+        parts.push(Part { kind, text, flag })
+    };
+    part("scheme", format!("{}://", url.scheme()), None);
+    if !url.username().is_empty() || url.password().is_some() {
+        let password = if url.password().is_some() {
+            ":hidden"
+        } else {
+            ""
+        };
+        part(
+            "user",
+            visible(&format!("{}{password}@", url.username())),
+            flag("user"),
+        );
+    }
+    if subdomain.is_empty() {
+        part("domain", host.clone(), flag("domain"));
+    } else {
+        part("subdomain", subdomain.clone(), flag("subdomain"));
+        part(
+            "domain",
+            host[subdomain.len()..].to_string(),
+            flag("domain"),
+        );
+    }
+    if let Some(port) = url.port() {
+        part("port", format!(":{port}"), None);
+    }
+    if url.path().len() > 1 {
+        part("path", visible(url.path()), flag("path"));
+    }
+    let parameters: Vec<Detail> = url
+        .query_pairs()
+        .take(50)
+        .map(|(name, value)| detail(&visible(&name), shorten(&visible(&value), 200)))
+        .collect();
+    if let Some(query) = url.query() {
+        part("query", visible(&format!("?{query}")), query_flag);
+    }
+    if let Some(fragment) = url.fragment() {
+        part("fragment", visible(&format!("#{fragment}")), None);
+    }
+
+    let mut notes = notes;
+    let (unicode, _) = idna::domain_to_unicode(&host);
+    if unicode != host {
+        notes.push(format!(
+            "A browser may show this host as {}",
+            visible(&unicode)
+        ));
+    }
+    Some(Breakdown {
+        host,
+        registered,
+        parts,
+        parameters,
+        notes,
+    })
 }
 
 // =========================
@@ -304,15 +512,15 @@ fn verdict(cards: &[Finding]) -> Verdict {
         Verdict {
             status: Status::Risk,
             headline: "Strong phishing indicators detected.".to_string(),
-            detail:
-                "Avoid opening this link. Verify it with the sender through another trusted method."
-                    .to_string(),
+            detail: "These are warning signs, not proof. Avoid opening this link until you have verified it with the sender another way."
+                .to_string(),
         }
     } else if any(Status::Warning) {
         Verdict {
             status: Status::Warning,
             headline: "Some suspicious indicators worth checking.".to_string(),
-            detail: "Review the findings below before opening this link.".to_string(),
+            detail: "These are warning signs, not proof. Review them before opening this link."
+                .to_string(),
         }
     } else if any(Status::Limited) {
         Verdict {
@@ -324,14 +532,16 @@ fn verdict(cards: &[Finding]) -> Verdict {
         Verdict {
             status: Status::Info,
             headline: "No common phishing indicators detected.".to_string(),
-            detail: "Only the link address was checked, not the website itself.".to_string(),
+            detail: "Finding nothing does not rule out a scam. Only the address was checked, not the website.".to_string(),
         }
     }
 }
 
 pub(crate) fn analyse(input: &str) -> Result<UrlReport, String> {
     let started = Instant::now();
-    let (address, assumed) = normalise(input)?;
+    let input = unwrap(input);
+    let plain = refang(input);
+    let (address, assumed) = normalise(plain.as_deref().unwrap_or(input))?;
 
     let report: Report = links::analyse(
         &[RawLink {
@@ -398,6 +608,21 @@ pub(crate) fn analyse(input: &str) -> Result<UrlReport, String> {
         ),
     ];
 
+    let mut notes = Vec::new();
+    if plain.is_some() {
+        notes.push("Read from a defanged address".to_string());
+    }
+    if assumed {
+        notes.push("No protocol was typed, so https is assumed".to_string());
+    }
+    let breakdown = url
+        .as_ref()
+        .and_then(|url| breakdown(&address, url, &report, notes));
+
     let verdict = verdict(&findings);
-    Ok(UrlReport { verdict, findings })
+    Ok(UrlReport {
+        verdict,
+        findings,
+        breakdown,
+    })
 }

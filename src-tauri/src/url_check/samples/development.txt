@@ -1,0 +1,42 @@
+# Made-up addresses used while writing the rules.
+# Each line: what should happen (flag, clean, limited or refuse), a space, then the input.
+flag https://commbank-secure-login.com/
+flag https://login.paypa1.com/
+flag https://paypal.com.account-check.example/
+flag https://secure-paypalaccount.com/
+flag https://paypalsecurity.net/
+flag https://microsoftt-support.com/
+flag https://linkt-toll-payment.com/
+flag https://my-gov.au.verify.top/
+flag https://sites.google.com/view/paypal-verify/home
+flag https://paypal-login.pages.dev/
+flag https://example.com/invoice.pdf.exe
+flag http://198.51.100.7/login
+flag https://paypal.com@evil.example/
+flag https://xn--pypal-4ve.com/
+flag https://bit.ly/abc
+flag https://www.google.com/url?q=https://paypa1.com
+flag hxxps://paypa1[.]com/
+flag <https://paypalsecurity.net/>
+flag hxxp://198[.]51[.]100[.]7/login
+clean https://www.paypal.com/signin
+clean https://appleid.apple.com/
+clean https://login.microsoftonline.com/
+clean https://my.gov.au/
+clean https://www.commbank.com.au/
+clean https://github.com/Asorajx/tenax
+clean https://pages.github.io/
+clean https://abc123.web.app/login
+clean https://applepie-recipes.com/
+clean https://bankofexample.com/
+clean https://pineapple-support.example/
+clean https://s3.amazonaws.com/bucket/file.txt
+clean https://example.com/files.zip
+clean https://example.com/statement.html
+clean <https://example.com/>
+clean hxxps://example[.]com/page
+clean example.com
+refuse not a link
+refuse ftp://example.com/
+refuse <>
+limited https://

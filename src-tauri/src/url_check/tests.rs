@@ -536,3 +536,115 @@ fn three_letter_courier_names_are_still_caught() {
         assert_ne!(run(url).verdict.status, Status::Info, "{url}");
     }
 }
+
+// =========================
+// Written differently
+// =========================
+
+#[test]
+fn defanged_and_bracketed_addresses_are_read_as_the_address_they_stand_for() {
+    for input in [
+        "hxxps://paypa1[.]com/",
+        "<https://paypa1.com/>",
+        "hXXps[://]paypa1(.)com/",
+    ] {
+        let report = run(input);
+        assert_eq!(report.verdict.status, Status::Risk, "{input}");
+        assert_eq!(
+            report.breakdown.expect("read").host,
+            "paypa1.com",
+            "{input}"
+        );
+    }
+    // Brackets that are only in the path are part of the address.
+    let report = run("https://example.com/a[.]b");
+    assert!(report.breakdown.expect("read").notes.is_empty());
+}
+
+// =========================
+// Breakdown
+// =========================
+
+fn flagged(url: &str) -> Vec<&'static str> {
+    let breakdown = run(url).breakdown.expect("read");
+    breakdown
+        .parts
+        .iter()
+        .filter(|part| part.flag.is_some())
+        .map(|part| part.kind)
+        .collect()
+}
+
+#[test]
+fn only_the_piece_with_the_concern_is_marked() {
+    assert_eq!(
+        flagged("https://paypal.com.account-check.example/"),
+        ["subdomain"]
+    );
+    assert_eq!(flagged("https://login.paypa1.com/"), ["domain"]);
+    assert_eq!(flagged("https://paypal.com@example.net/"), ["user"]);
+    assert_eq!(flagged("https://example.com/invoice.pdf.exe"), ["path"]);
+    assert_eq!(
+        flagged("https://www.google.com/url?q=https://paypa1.com"),
+        ["query"]
+    );
+    assert!(flagged("http://blog.example.com:8080/a?b=1#c").is_empty());
+}
+
+#[test]
+fn a_password_in_the_address_is_not_repeated() {
+    let breakdown = run("https://sam:secret@example.com/")
+        .breakdown
+        .expect("read");
+    assert!(
+        breakdown
+            .parts
+            .iter()
+            .all(|part| !part.text.contains("secret"))
+    );
+}
+
+// =========================
+// Test addresses
+// =========================
+
+// Returns how many lines came out as expected, and the ones that did not.
+fn score(samples: &str) -> (usize, Vec<String>) {
+    let mut right = 0;
+    let mut wrong = Vec::new();
+    for line in samples
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (want, input) = line.split_once(' ').expect("two columns");
+        let got = match check_url(input.to_string()).map(|r| r.verdict.status) {
+            Ok(Status::Risk | Status::Warning) => "flag",
+            Ok(Status::Limited) => "limited",
+            Ok(_) => "clean",
+            Err(_) => "refuse",
+        };
+        if got == want {
+            right += 1;
+        } else {
+            wrong.push(format!("{want}>{got} {input}"));
+        }
+    }
+    (right, wrong)
+}
+
+#[test]
+fn every_development_address_comes_out_as_expected() {
+    let (_, wrong) = score(include_str!("samples/development.txt"));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// The evaluation addresses measure the rules, so misses are reported rather than failed.
+#[test]
+fn no_ordinary_evaluation_address_is_flagged() {
+    let (right, wrong) = score(include_str!("samples/evaluation.txt"));
+    println!("evaluation: {right} as expected, {wrong:#?}");
+    assert!(
+        wrong.iter().all(|line| !line.starts_with("clean>flag")),
+        "{wrong:#?}"
+    );
+}

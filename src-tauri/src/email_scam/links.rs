@@ -144,7 +144,13 @@ const BRANDS: &[Brand] = &[
     Brand {
         key: "facebook",
         name: "Facebook",
-        domains: &["facebook.com", "fb.com", "meta.com", "instagram.com"],
+        domains: &[
+            "facebook.com",
+            "fb.com",
+            "meta.com",
+            "instagram.com",
+            "messenger.com",
+        ],
     },
     Brand {
         key: "commbank",
@@ -177,18 +183,138 @@ const BRANDS: &[Brand] = &[
         domains: &["nab.com.au"],
     },
     Brand {
+        key: "linkt",
+        name: "Linkt",
+        domains: &["linkt.com.au"],
+    },
+    Brand {
+        key: "telstra",
+        name: "Telstra",
+        domains: &["telstra.com", "telstra.com.au"],
+    },
+    Brand {
+        key: "optus",
+        name: "Optus",
+        domains: &["optus.com.au"],
+    },
+    Brand {
+        key: "ebay",
+        name: "eBay",
+        domains: &["ebay.com", "ebay.com.au", "ebay.co.uk"],
+    },
+    Brand {
+        key: "whatsapp",
+        name: "WhatsApp",
+        domains: &["whatsapp.com", "whatsapp.net", "wa.me"],
+    },
+    Brand {
+        key: "adobe",
+        name: "Adobe",
+        domains: &["adobe.com"],
+    },
+    Brand {
+        key: "coinbase",
+        name: "Coinbase",
+        domains: &["coinbase.com"],
+    },
+    Brand {
         key: "ato",
         name: "the Australian Taxation Office",
         domains: &["ato.gov.au"],
     },
 ];
 
-// Short names are ordinary words or parts of names too, so they only count next to one of these.
-const SHORT_NAMES: &[&str] = &["anz", "nab", "ato"];
+// Short names are ordinary words or parts of names too, so they only count next to a bait word.
+const SHORT_NAMES: &[&str] = &["anz", "nab", "ato", "adobe"];
+
+// Words that scam addresses put beside a company name. "pay" and "online" are left out, because
+// companies use them in their own product names.
 const BAIT_WORDS: &[&str] = &[
-    "account", "login", "secure", "security", "verify", "refund", "refunds", "payment", "update",
-    "support", "bank", "banking", "tax", "netbank",
+    "account",
+    "accounts",
+    "alert",
+    "alerts",
+    "auth",
+    "bank",
+    "banking",
+    "bill",
+    "billing",
+    "claim",
+    "confirm",
+    "delivery",
+    "help",
+    "id",
+    "invoice",
+    "login",
+    "netbank",
+    "parcel",
+    "payment",
+    "payments",
+    "redelivery",
+    "refund",
+    "refunds",
+    "reward",
+    "secure",
+    "security",
+    "service",
+    "services",
+    "signin",
+    "support",
+    "tax",
+    "toll",
+    "unlock",
+    "update",
+    "verification",
+    "verify",
 ];
+
+// Whether a word is made only of bait words, such as "taxrefund". An empty word counts.
+fn only_bait(word: &str) -> bool {
+    word.is_empty()
+        || BAIT_WORDS
+            .iter()
+            .any(|bait| word.strip_prefix(bait).is_some_and(only_bait))
+}
+
+fn is_bait(word: &str) -> bool {
+    !word.is_empty() && only_bait(word)
+}
+
+// A company name that is only suspicious because of what surrounds it: joined to bait words
+// ("paypalsecurity"), or split in two or misspelt with a bait word elsewhere in the name.
+fn disguised_brand(words: &[&str]) -> Option<&'static Brand> {
+    BRANDS.iter().find(|brand| {
+        let joined = words.iter().any(|word| {
+            word.match_indices(brand.key).any(|(at, _)| {
+                let (before, after) = (&word[..at], &word[at + brand.key.len()..]);
+                only_bait(before) && only_bait(after) && !(before.is_empty() && after.is_empty())
+            })
+        });
+        let split = words.windows(2).enumerate().any(|(at, pair)| {
+            pair.concat() == brand.key
+                && words
+                    .iter()
+                    .enumerate()
+                    .any(|(other, word)| other != at && other != at + 1 && is_bait(word))
+        });
+        let misspelt = brand.key.len() >= 6
+            && words.iter().any(|word| is_bait(word))
+            && words.iter().any(|word| {
+                *word != brand.key
+                    && (edit_distance(word, brand.key) == 1 || skeleton_equals(word, brand.key))
+            });
+        joined || split || misspelt
+    })
+}
+
+// Whether a piece of an address writes a company's name, plainly or with look-alike letters.
+pub(crate) fn names_brand(piece: &str) -> bool {
+    let plain: String = piece.chars().filter(|c| !matches!(c, '.' | '-')).collect();
+    let as_l = skeleton(&plain, 'l');
+    BRANDS
+        .iter()
+        .any(|brand| plain.contains(brand.key) || as_l.contains(&skeleton(brand.key, 'l')))
+}
 
 fn brand_of(registered: &str) -> Option<&'static Brand> {
     BRANDS
@@ -246,12 +372,33 @@ const TRACKING_LABELS: &[&str] = &[
 // from. Personal tags can say who received the link. Only their names are shown, never their values,
 // since a value can be someone's email address.
 const CAMPAIGN_TAGS: &[&str] = &[
-    "fbclid", "gclid", "dclid", "msclkid", "gbraid", "wbraid", "igshid", "yclid", "ttclid", "twclid",
-    "mc_cid", "li_fat_id", "_hsenc", "_hsmi",
+    "fbclid",
+    "gclid",
+    "dclid",
+    "msclkid",
+    "gbraid",
+    "wbraid",
+    "igshid",
+    "yclid",
+    "ttclid",
+    "twclid",
+    "mc_cid",
+    "li_fat_id",
+    "_hsenc",
+    "_hsmi",
 ];
 const PERSONAL_TAGS: &[&str] = &[
-    "mc_eid", "mkt_tok", "vero_id", "uid", "user_id", "userid", "email", "recipient", "recipient_id",
-    "subscriber", "subscriber_id",
+    "mc_eid",
+    "mkt_tok",
+    "vero_id",
+    "uid",
+    "user_id",
+    "userid",
+    "email",
+    "recipient",
+    "recipient_id",
+    "subscriber",
+    "subscriber_id",
 ];
 
 // The names of the tagging parts found in an address: campaign tags first, then personal ones.
@@ -275,7 +422,31 @@ fn tags_in(url: &Url) -> (Vec<String>, Vec<String>) {
 
 // Endings that are free or cheap to register and often used in scams, or that can be mistaken
 // for a file name. Only a note, since honest sites use them too.
-const ODD_ENDINGS: &[&str] = &["zip", "mov", "tk", "ml", "ga", "cf", "gq"];
+const ODD_ENDINGS: &[&str] = &[
+    "zip", "mov", "tk", "ml", "ga", "cf", "gq", "top", "xin", "bond", "help", "win", "cfd", "sbs",
+    "icu",
+];
+
+// Services where anyone can publish a site under a name of their choosing.
+const FREE_HOSTING: &[&str] = &[
+    "000webhostapp.com",
+    "azurewebsites.net",
+    "blogspot.com",
+    "firebaseapp.com",
+    "github.io",
+    "glitch.me",
+    "herokuapp.com",
+    "netlify.app",
+    "onrender.com",
+    "pages.dev",
+    "r2.dev",
+    "vercel.app",
+    "web.app",
+    "weebly.com",
+    "wixsite.com",
+    "wordpress.com",
+    "workers.dev",
+];
 
 // Names of the parts of a link address that often hold the real destination.
 const REDIRECT_KEYS: &[&str] = &[
@@ -304,7 +475,14 @@ const REDIRECT_KEYS: &[&str] = &[
 const SHARED_PAGES: &[&str] = &["sites.google.com", "forms.gle", "forms.office.com"];
 
 // Files that run when opened.
-const PROGRAM_ENDINGS: &[&str] = &["exe", "msi", "scr", "bat", "cmd", "vbs", "apk", "iso"];
+const PROGRAM_ENDINGS: &[&str] = &[
+    "exe", "msi", "msix", "appx", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "wsf", "hta", "jse",
+    "jar", "lnk", "apk", "iso", "img",
+];
+// Files that can carry programs inside them. They are common, so they are only a note.
+const CONTAINER_ENDINGS: &[&str] = &[
+    "zip", "rar", "7z", "gz", "cab", "docm", "xlsm", "pptm", "one",
+];
 const DOCUMENT_ENDINGS: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "jpg", "png", "txt"];
 
 // =========================
@@ -825,7 +1003,10 @@ impl Context {
         };
 
         let registered_domain = registered(domain);
-        if registered_domain.is_none() {
+        // A hosting service's own name, such as "s3.amazonaws.com", is public though it has no
+        // registered domain under it.
+        let public_suffix = domain.contains('.') && ending_of(domain).as_deref() == Some(domain);
+        if registered_domain.is_none() && !public_suffix {
             self.unresolved += 1;
         }
         let (unicode, _) = idna::domain_to_unicode(domain);
@@ -882,7 +1063,12 @@ impl Context {
                 .chain(own_label.split('-').filter(|_| own_label.contains('-')))
                 .collect();
 
-            let bait = parts.iter().any(|part| BAIT_WORDS.contains(part));
+            let bait = parts.iter().any(|part| is_bait(part));
+            let words: Vec<&str> = subdomain
+                .split(['.', '-'])
+                .chain(own_label.split('-'))
+                .filter(|word| !word.is_empty())
+                .collect();
             if let Some(brand) = BRANDS.iter().find(|brand| {
                 parts.contains(&brand.key) && (!SHORT_NAMES.contains(&brand.key) || bait)
             }) {
@@ -897,7 +1083,26 @@ impl Context {
                     &format!("Looks like {}", found.name),
                     format!("{display} is not a {} address", found.name),
                 );
+            } else if let Some(brand) = disguised_brand(&words) {
+                self.add(
+                    Status::Warning,
+                    &format!("Looks like {}", brand.name),
+                    format!("{display} is not a {} address, but uses its name beside words common in scams", brand.name),
+                );
             }
+        }
+
+        if FREE_HOSTING.iter().any(|host| {
+            domain
+                .strip_suffix(host)
+                .is_some_and(|rest| rest.ends_with('.'))
+        }) {
+            self.add_named(
+                Status::Info,
+                "Free hosting",
+                shown_host.clone(),
+                "Anyone can make a site on this service, so check who sent the link".to_string(),
+            );
         }
 
         let shortened = registered_domain
@@ -925,7 +1130,8 @@ impl Context {
                 Status::Info,
                 "Tracking link",
                 shown_host.clone(),
-                "This link may record when you click it before taking you to another website".to_string(),
+                "This link may record when you click it before taking you to another website"
+                    .to_string(),
             );
         }
 
@@ -975,6 +1181,17 @@ impl Context {
                     "Downloads a program"
                 },
                 format!("The link ends in .{ending}, a file that runs when opened"),
+            );
+        }
+
+        if let Some(ending) = file.rsplit_once('.').map(|(_, ending)| ending)
+            && CONTAINER_ENDINGS.contains(&ending)
+        {
+            self.add_named(
+                Status::Info,
+                "Downloads a file",
+                format!(".{ending}"),
+                "Archives and documents with macros can carry programs".to_string(),
             );
         }
 
@@ -1128,7 +1345,10 @@ pub fn analyse(links: &[RawLink], elements: &[Element], text: &str) -> Report {
         limits.push(if context.hidden == 1 {
             "Tenax couldn't verify which website this link ultimately opens.".to_string()
         } else {
-            format!("Tenax couldn't verify which websites {} links ultimately open.", context.hidden)
+            format!(
+                "Tenax couldn't verify which websites {} links ultimately open.",
+                context.hidden
+            )
         });
     }
     if context.unresolved > 0 {
