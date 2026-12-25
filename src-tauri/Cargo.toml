@@ -33,6 +33,7 @@ scraper = "0.29.0"
 # native-tls was already used by reqwest above. x509-parser is pure Rust, with no unsafe code of Tenax's own.
 native-tls = "0.2.18"
 x509-parser = "0.18.1"
+mail-parser = "1.1.0"
 
 # Microsoft's Windows API bindings. Tauri already includes these crates.
 [target.'cfg(windows)'.dependencies]

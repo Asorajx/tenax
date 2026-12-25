@@ -4,8 +4,6 @@
 
 use scraper::{Html, Node, Selector};
 
-use crate::email_headers::parser::Headers;
-
 // A link in the email: where it goes and the words a reader sees for it.
 pub struct RawLink {
     pub href: String,
@@ -30,6 +28,8 @@ pub enum Element {
 pub struct Content {
     // The text a reader sees, as lower case on one line, ready for matching phrases.
     pub text: String,
+    // The same text with its line breaks and capitals, for showing on screen.
+    pub readable: String,
     pub words: usize,
     pub is_html: bool,
     // Images are counted but never loaded.
@@ -86,41 +86,6 @@ pub fn decode_quoted_printable(raw: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&decoded).into_owned()
-}
-
-// Finds where the message starts after a header block: the first blank line.
-fn body_start(raw: &str) -> Option<usize> {
-    let lf = raw.find("\n\n").map(|at| at + 2);
-    let crlf = raw.find("\r\n\r\n").map(|at| at + 4);
-    [lf, crlf].into_iter().flatten().min()
-}
-
-// Splits off the header block when the paste is a full message, and decodes the message.
-pub fn read_source(raw: &str) -> Source {
-    let headers = Headers::parse(raw);
-    let has_headers = headers.len() >= 3
-        && headers.first("From").is_some()
-        && ["Subject", "Date", "Received", "To", "Message-ID"]
-            .iter()
-            .any(|name| headers.first(name).is_some());
-
-    let body = match (has_headers, body_start(raw)) {
-        (true, Some(start)) => &raw[start..],
-        (true, None) => "",
-        (false, _) => raw,
-    };
-    let encoded = raw
-        .to_ascii_lowercase()
-        .contains("content-transfer-encoding: base64");
-
-    Source {
-        body: decode_quoted_printable(body),
-        subject: has_headers
-            .then(|| headers.first("Subject").map(str::to_string))
-            .flatten(),
-        has_headers,
-        encoded,
-    }
 }
 
 // =========================
@@ -187,6 +152,72 @@ fn visible_text(document: &Html) -> String {
     collapse(&text)
 }
 
+// The visible text again, with a new line wherever the page would start one.
+fn laid_out(document: &Html) -> String {
+    let mut text = String::new();
+    for node in document.root_element().descendants() {
+        match node.value() {
+            Node::Element(element)
+                if matches!(
+                    element.name(),
+                    "br" | "p" | "div" | "li" | "tr" | "table" | "h1" | "h2" | "h3" | "h4"
+                ) =>
+            {
+                text.push('\n');
+            }
+            Node::Text(content) => {
+                let hidden = node
+                    .parent()
+                    .and_then(|parent| parent.value().as_element().map(|e| e.name().to_string()))
+                    .is_some_and(|name| {
+                        matches!(name.as_str(), "script" | "style" | "template" | "title")
+                    });
+                if !hidden {
+                    text.push_str(content);
+                    text.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    tidy(&text)
+}
+
+// Removes spare spaces and blank lines, and keeps the line breaks.
+fn tidy(text: &str) -> String {
+    text.lines()
+        .map(collapse)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Addresses written without "https://", such as "paypa1.com/pay". One that is already part of a
+// link, or a file name, or two sentences run together, is left out.
+fn bare_addresses(text: &str, known: &[RawLink]) -> Vec<String> {
+    crate::qr_scam::payload::links_in(text)
+        .into_iter()
+        .filter(|word| !word.contains("://") && !word.to_ascii_lowercase().starts_with("hxxp"))
+        .filter(|word| {
+            let lower = word.to_ascii_lowercase();
+            let host = word.split(['/', '?', '#', ':']).next().unwrap_or("");
+            let ending = host.rsplit('.').next().unwrap_or("");
+            let run_together = ending.starts_with(|c: char| c.is_uppercase())
+                && ending.chars().skip(1).all(char::is_lowercase);
+            let file_name = host == word && (lower.ends_with(".zip") || lower.ends_with(".mov"));
+            !run_together
+                && !file_name
+                && !known.iter().any(|link| {
+                    link.href.to_ascii_lowercase().contains(&lower)
+                        || link
+                            .shown
+                            .as_ref()
+                            .is_some_and(|shown| shown.to_ascii_lowercase().contains(&lower))
+                })
+        })
+        .collect()
+}
+
 // The words a reader sees for a link: its text, or the description of an image inside it.
 fn link_text(anchor: scraper::ElementRef) -> Option<String> {
     let text = collapse(&anchor.text().collect::<Vec<_>>().join(" "));
@@ -242,7 +273,7 @@ pub fn read(body: &str, subject: Option<&str>) -> Content {
     let mut elements: Vec<Element> = Vec::new();
     let mut images = 0;
 
-    let visible = if is_html {
+    let (visible, readable) = if is_html {
         let document = Html::parse_document(body);
 
         if let Some(anchors) = selector("a[href], area[href]") {
@@ -288,14 +319,20 @@ pub fn read(body: &str, subject: Option<&str>) -> Content {
         }
         images = selector("img").map_or(0, |s| document.select(&s).count());
 
-        visible_text(&document)
+        (visible_text(&document), laid_out(&document))
     } else {
-        collapse(body)
+        (collapse(body), tidy(body))
     };
 
     // Addresses written out as text, when they are not already links.
     for address in written_addresses(&visible) {
-        if !links.iter().any(|link| link.href == address) {
+        // The words shown for a link are not another link, though they may look like one.
+        let shown_for_one = links.iter().any(|link| {
+            link.shown
+                .as_ref()
+                .is_some_and(|shown| shown.contains(&address))
+        });
+        if !shown_for_one && !links.iter().any(|link| link.href == address) {
             links.push(RawLink {
                 href: address,
                 shown: None,
@@ -303,6 +340,17 @@ pub fn read(body: &str, subject: Option<&str>) -> Content {
         }
     }
 
+    for address in bare_addresses(&visible, &links) {
+        links.push(RawLink {
+            href: format!("https://{}", address.replace("[.]", ".")),
+            shown: None,
+        });
+    }
+
+    let readable = match subject {
+        Some(subject) => format!("{}\n{readable}", subject.trim()),
+        None => readable,
+    };
     let full = match subject {
         Some(subject) => format!("{} {}", subject.trim(), visible),
         None => visible,
@@ -313,6 +361,7 @@ pub fn read(body: &str, subject: Option<&str>) -> Content {
     Content {
         words: text.split_whitespace().count(),
         text,
+        readable,
         is_html,
         images,
         links,
@@ -335,21 +384,6 @@ mod tests {
             "<a href=\"https://a.example/x?y=1\">goto</a>"
         );
         assert_eq!(decode_quoted_printable("a = b"), "a = b");
-    }
-
-    #[test]
-    fn a_full_message_is_split_into_headers_and_body() {
-        let source = read_source(
-            "From: a@example.net\nTo: b@example.net\nSubject: Hello there\n\nThe body text.",
-        );
-        assert!(source.has_headers);
-        assert_eq!(source.subject.as_deref(), Some("Hello there"));
-        assert_eq!(source.body, "The body text.");
-
-        let plain = read_source("Dear Sam, here is the plan: Monday at 9.");
-        assert!(!plain.has_headers);
-        assert!(plain.body.starts_with("Dear Sam"));
-        assert!(read_source("Content-Transfer-Encoding: base64\n\nYWJj").encoded);
     }
 
     #[test]

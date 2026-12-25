@@ -8,9 +8,8 @@ import FloatingShell from "./components/floating/FloatingShell";
 import BreachedPasswords from "./pages/BreachedPasswords";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
+import MessageChecker from "./pages/MessageChecker";
 import TlsCertificate from "./pages/TlsCertificate";
-import EmailHeaders from "./pages/EmailHeaders";
-import EmailScam from "./pages/EmailScam";
 import HomeMinimal from "./pages/HomeMinimal";
 import PasswordStrength from "./pages/PasswordStrength";
 import QrChecker from "./pages/QrChecker";
@@ -55,7 +54,7 @@ export default function App() {
     setPage("windows-security");
   }
 
-  /* The Email Scam Checker can send a link to the URL Checker once that tool is built. Until */
+  /* The Message Checker can send a link to the URL Checker once that tool is built. Until */
   /* then it is not offered, so there is no button that leads nowhere. */
   const urlChecker = ALL_TOOLS.find((candidate) => candidate.id === "url-check");
   const analyseUrl = urlChecker?.ready ? (url: string) => sendTo("url-check", url) : undefined;
@@ -142,8 +141,7 @@ export default function App() {
     if (tool?.id === "dns-lookup") return <DnsLookup tool={tool} />;
     if (tool?.id === "ip-info") return <IpInformation tool={tool} />;
     if (tool?.id === "tls-check") return <TlsCertificate tool={tool} />;
-    if (tool?.id === "email-scam") return <EmailScam tool={tool} onAnalyseUrl={analyseUrl} />;
-    if (tool?.id === "email-headers") return <EmailHeaders tool={tool} />;
+    if (tool?.id === "message-check") return <MessageChecker tool={tool} onAnalyseUrl={analyseUrl} />;
     if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} active={id === page} onCheckStrength={(password) => sendTo("password-strength", password)} />;
     if (tool?.id === "password-strength") return <PasswordStrength
           tool={tool}

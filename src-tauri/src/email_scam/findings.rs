@@ -109,15 +109,15 @@ fn looks_english(text: &str) -> bool {
 pub fn text_limit(content: &Content, source: &Source) -> Option<String> {
     if source.encoded {
         Some(
-            "Part of this email is encoded and was not decoded, so its words could not be read."
+            "Part of this message is encoded and was not decoded, so its words could not be read."
                 .to_string(),
         )
     } else if content.images > 0 && content.words < 60 {
-        Some("Much of this email appears to be images, which Tenax cannot read.".to_string())
-    } else if content.words < 12 {
+        Some("Much of this message appears to be images, which Tenax cannot read.".to_string())
+    } else if content.words < 4 || (source.has_headers && content.words < 12) {
         Some("There is very little text to check.".to_string())
     } else if content.words >= 25 && !looks_english(&content.text) {
-        Some("This email does not look like it is written in English, and the wording checks only cover English.".to_string())
+        Some("This message does not look like it is written in English, and the wording checks only cover English.".to_string())
     } else {
         None
     }
@@ -139,7 +139,7 @@ fn rows(found: &[&Found]) -> Vec<Detail> {
                 .phrases
                 .iter()
                 .take(MAX_PHRASES)
-                .map(|phrase| format!("\"{phrase}\""))
+                .map(|phrase| format!("\"{}\"", signs::shown(phrase)))
                 .collect();
             detail(item.category.name, shown.join(", ")).because(item.category.why)
         })
@@ -243,19 +243,19 @@ fn links_card(
     let mut limits = report.limits.clone();
     if source.encoded {
         limits.push(
-            "Part of this email is encoded, so links inside it could not be read.".to_string(),
+            "Part of this message is encoded, so links inside it could not be read.".to_string(),
         );
     }
     // Words that act as links, such as "click here", with fewer addresses than there are words.
     // Pasted text often keeps the words and drops where they go.
     if found == 0 && refers {
         limits.push(
-            "The text mentions links, such as \"click here\", but does not include where they go. Paste the full message source to check them."
+            "The text mentions links, such as \"click here\", but does not include where they go. Add the saved email file (.eml) to check them."
                 .to_string(),
         );
     } else if !content.is_html && references > found {
         limits.push(format!(
-            "The text points at {} in words, such as \"click here\", but only {} {} included. Paste the full message source to check the rest.",
+            "The text points at {} in words, such as \"click here\", but only {} {} included. Add the saved email file (.eml) to check the rest.",
             count_of(references, "link"),
             count_of(found, "address"),
             if found == 1 { "is" } else { "are" },
@@ -414,13 +414,6 @@ pub fn cards(
         Status::Info
     };
 
-    let mut other_notes = Vec::new();
-    if source.has_headers {
-        other_notes.push(
-            "This looks like a full message. Sender and sign-in checks are in Email Headers, and are kept apart from these results."
-                .to_string(),
-        );
-    }
     vec![
         wording_card(
             Wording {
@@ -463,7 +456,7 @@ pub fn cards(
                     "Looked for generic greetings, prizes, requests for secrecy and risky attachments",
                 ),
             },
-            other_notes,
+            Vec::new(),
         ),
     ]
 }

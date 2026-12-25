@@ -2,7 +2,7 @@
 // It runs entirely on this PC. The address is never opened, followed, looked up or sent
 // anywhere, and nothing is stored or logged. Only its structure is read.
 //
-// The checks are the same ones the Email Scam Checker uses for the links in an email, run on a
+// The checks are the same ones the Message Checker uses for the links in a message, run on a
 // single address, so the two tools agree. Looking up an address's reputation with an outside
 // service is not part of this tool, because it would send the address to a third party.
 

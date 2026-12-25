@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 /* =========================
    Paste Box
@@ -15,6 +15,8 @@ interface PasteBoxProps {
   /* Whether the pasted text has been analysed successfully. */
   done: boolean;
   onAnalyse: () => void;
+  /* More buttons beside Analyse, such as choosing a file. */
+  actions?: ReactNode;
 }
 
 /* The most that can be pasted. Emails are far shorter than this. */
@@ -31,6 +33,7 @@ export default function PasteBox({
   loading,
   done,
   onAnalyse,
+  actions,
 }: PasteBoxProps) {
   const [editing, setEditing] = useState(false);
 
@@ -76,6 +79,7 @@ export default function PasteBox({
         >
           {loading ? "Analysing…" : "Analyse"}
         </button>
+        {actions}
         {value && (
           <button type="button" className="button" onClick={() => onChange("")}>
             Clear

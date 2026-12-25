@@ -6,6 +6,7 @@ mod finding;
 #[cfg(windows)]
 mod form_history;
 mod ip_info;
+mod message_check;
 mod network;
 mod qr_scam;
 mod tls_check;
@@ -38,8 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             breached_passwords::check_breached_password,
             dns_lookup::lookup_dns,
-            email_headers::analyse_email_headers,
-            email_scam::check_email_scam,
+            message_check::check_message,
             ip_info::inspect_ip,
             ip_info::lookup_ip_owner,
             ip_info::reverse_dns,

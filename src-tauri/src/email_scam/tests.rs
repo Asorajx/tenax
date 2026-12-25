@@ -3,7 +3,26 @@
 // easy to write and not much use.
 
 use super::*;
-use crate::finding::Status;
+use crate::finding::{Finding, Status, Verdict};
+
+#[derive(serde::Serialize)]
+struct ScamReport {
+    verdict: Verdict,
+    findings: Vec<Finding>,
+}
+
+// The checks as they run on pasted text, without the sender and attachment cards.
+fn check_email_scam(raw: String) -> Result<ScamReport, String> {
+    let source = crate::message_check::read_input(raw.as_bytes())?.source;
+    if content::read(&source.body, source.subject.as_deref()).words < MIN_WORDS {
+        return Err("There is too little text to check. Paste the whole email.".to_string());
+    }
+    let cards = scan(&source).cards;
+    Ok(ScamReport {
+        verdict: findings::verdict(&cards),
+        findings: cards.into_iter().map(|card| card.finding).collect(),
+    })
+}
 
 fn run(text: &str) -> ScamReport {
     check_email_scam(text.to_string()).expect("the email could be read")
@@ -125,9 +144,7 @@ fn legitimate_third_party_delivery_is_limited_and_never_vouched_for() {
     );
     assert_eq!(status(&report, "links"), Status::Limited);
     assert_eq!(report.verdict.status, Status::Limited);
-    // The sending service is not treated as proof of anything, and headers are kept apart.
-    let other = card(&report, "other").note.as_deref().unwrap();
-    assert!(other.contains("Email Headers"));
+    // The sending service is not treated as proof of anything.
     assert!(!report.verdict.headline.to_lowercase().contains("safe"));
 }
 
@@ -446,8 +463,6 @@ fn a_very_long_message_is_handled_and_still_checked() {
         "{filler} Please send us your password to continue."
     ));
     assert_eq!(status(&report, "requests"), Status::Risk);
-    // The pasted text is also capped, so something far larger is refused outright.
-    assert!(check_email_scam("a ".repeat(MAX_LENGTH)).is_err());
 }
 
 #[test]
@@ -475,8 +490,8 @@ fn empty_and_whitespace_only_input_is_refused_with_a_clear_message() {
 }
 
 #[test]
-fn a_few_words_are_checked_but_never_reported_as_clean() {
-    let report = run("Thanks, see you at lunch tomorrow then.");
+fn a_short_full_email_is_checked_but_never_reported_as_clean() {
+    let report = run("From: a@example.com\nTo: b@example.com\nSubject: Hi\n\nSee you at lunch.");
     assert_eq!(report.verdict.status, Status::Limited);
     assert!(
         card(&report, "pressure")
@@ -997,7 +1012,7 @@ fn a_limited_analysis_is_never_reassuring() {
     for email in [
         "<p>Hello Sam, here is your receipt. <a href=\"https://click.mailer.example.com/r\">Open</a></p>",
         "Click here to sign in and see your statement from this morning, thanks for banking with us today.",
-        "ok thanks see you",
+        "ok then",
     ] {
         let report = check_email_scam(email.to_string());
         if let Ok(report) = report {
@@ -1085,7 +1100,7 @@ fn the_report_is_sent_in_the_shape_the_interface_reads() {
     assert!(row["reason"].is_string());
     assert!(row.get("active").is_none());
     // The first card leads with the step that read the email, and steps carry no email text.
-    assert_eq!(findings[0]["steps"][0]["action"], "Read the pasted email");
+    assert_eq!(findings[0]["steps"][0]["action"], "Read the message");
     assert!(
         findings[3].get("action").is_none(),
         "no empty advice is sent"
@@ -1153,7 +1168,7 @@ fn odd_input_never_panics() {
             text.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
         }
         // Either a result or a plain refusal is fine. A panic is not.
-        let outcome = std::panic::catch_unwind(|| analyse(&text));
+        let outcome = std::panic::catch_unwind(|| check_email_scam(text.clone()));
         assert!(outcome.is_ok(), "panicked on {text:?}");
     }
 }

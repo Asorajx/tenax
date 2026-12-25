@@ -1,0 +1,22 @@
+# Made-up text messages kept apart from development. Do not change a rule to fit one of these.
+# Each line: what should happen (flag or clean), a space, then the message.
+flag EastLink: toll unpaid. Settle now to avoid a penalty at eastlink-pay.net
+flag Your package is on hold at our depot. Update your address: parcel-au.click/track
+flag Hi dad, I lost my phone so I'm using a friend's. I need you to pay a bill for me today.
+flag Hello mum this is my new number, message me when you see this
+flag I accidentally sent my verification code to your number, can you forward it to me please
+flag Westpac alert: new payee added. Not you? Ring 0412 345 678 immediately.
+flag Part-time job offer, $300 per day, reply on Telegram
+flag myGov: you are eligible for a refund. Submit your bank details at my-gov-refund.com
+flag Netflix: payment failed. Update your payment at netflix-billing.info
+flag Congratulations, you have won a $1000 gift card. Claim your prize now.
+clean Are we still on for tomorrow?
+clean Your appointment is confirmed. Call us on 02 4000 1111 if you need to change it.
+clean Mum, can you pick me up at 5?
+clean Your order has shipped and should arrive on Tuesday.
+clean I got a new phone today, the camera is great.
+clean Do not give your verification code to anyone, including bank staff.
+clean The toll road was busy this morning.
+clean Rent is due Friday, same account as always.
+clean Lunch is on me, you paid last time.
+clean Your library books are due back on Monday.

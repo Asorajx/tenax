@@ -34,6 +34,12 @@ enum Rule {
         first: &'static [&'static str],
         second: &'static [&'static str],
     },
+    // A phrase from each list, where a "not" nearby does not change the meaning, such as "if you
+    // did not do this, call us".
+    Together {
+        first: &'static [&'static str],
+        second: &'static [&'static str],
+    },
     // One of the verbs shortly before one of the objects, such as "send us your password".
     Ask {
         objects: &'static [&'static str],
@@ -67,6 +73,10 @@ pub struct Found {
 const MONEY: &str = "moneyamount";
 // Stands for the end of a sentence, so that a "not" in one does not reach into the next.
 const SENTENCE_END: &str = "sentenceend";
+// Stands for a phone number, so that "call 0400 000 000" can be matched as a phrase.
+const PHONE: &str = "phonenumber";
+// The fewest digits that make a run of numbers a phone number.
+const PHONE_DIGITS: usize = 8;
 
 const SLOW_DOWN: &str = "Do not act on the deadline. Contact the organisation using a number or \
                          website you already trust.";
@@ -412,6 +422,7 @@ static CATEGORIES: &[Category] = &[
             first: &[
                 "work from home",
                 "working from home",
+                "earn moneyamount",
                 "part-time job",
                 "online job",
                 "remote job",
@@ -450,6 +461,105 @@ static CATEGORIES: &[Category] = &[
                 "claim your",
                 "click to claim",
                 "verify your",
+            ],
+        },
+    },
+    Category {
+        name: "Sends you a code, then asks for it",
+        why: "A code sent to you is for you alone, and scammers use it to take over accounts",
+        advice: "Do not send the code to anyone, even someone you know. Contact them another way first.",
+        weight: Weight::Strong,
+        group: Group::Requests,
+        rule: Rule::Together {
+            first: &[
+                "sent a code",
+                "sent you a code",
+                "sent a 6 digit code",
+                "sent a 6-digit code",
+                "code to your phone",
+            ],
+            second: &[
+                "send it to me",
+                "send it back",
+                "send me it",
+                "can you send it",
+                "forward it to me",
+            ],
+        },
+    },
+    Category {
+        name: "A problem and a number to call",
+        why: "Scammers report a charge or a login so that you ring them",
+        advice: "Do not call this number. Use the number on your card or on the organisation's own website.",
+        weight: Weight::Strong,
+        group: Group::Other,
+        rule: Rule::Together {
+            first: &[
+                "unusual login",
+                "unusual activity",
+                "suspicious activity",
+                "if this wasn't you",
+                "if this was not you",
+                "not authorise this",
+                "not authorize this",
+                "charge of",
+            ],
+            second: &[
+                "call phonenumber",
+                "call us on phonenumber",
+                "call us at phonenumber",
+                "ring phonenumber",
+            ],
+        },
+    },
+    Category {
+        name: "A family member with a broken or lost phone",
+        why: "Scammers pose as family using another phone, and ask for money later",
+        advice: "Call the person on the number you already have before you reply.",
+        weight: Weight::Strong,
+        group: Group::Other,
+        rule: Rule::Together {
+            first: &[
+                "hi mum",
+                "hi mom",
+                "hi dad",
+                "hey mum",
+                "hey mom",
+                "hey dad",
+                "mum it's me",
+                "mom it's me",
+                "dad it's me",
+            ],
+            second: &[
+                "dropped my phone",
+                "lost my phone",
+                "broke my phone",
+                "phone is broken",
+            ],
+        },
+    },
+    Category {
+        name: "A delivery or toll you must act on",
+        why: "Unpaid toll and held parcel messages are a common way to collect card details",
+        advice: "Do not use the link. Check with the company on its own website or app.",
+        weight: Weight::Strong,
+        group: Group::Other,
+        rule: Rule::Together {
+            first: &[
+                "unpaid toll",
+                "parcel is held",
+                "package is held",
+                "could not be delivered",
+                "delivery failed",
+                "failed delivery",
+            ],
+            second: &[
+                "pay today",
+                "pay now",
+                "confirm your address",
+                "avoid a fine",
+                "avoid a fee",
+                "reschedule",
             ],
         },
     },
@@ -555,7 +665,37 @@ fn marked(text: &str) -> String {
     for end in [". ", ".\n", ".\r", "! ", "? "] {
         out = out.replace(end, &format!(" {SENTENCE_END} "));
     }
+    with_phone_numbers(&out)
+}
+
+// Replaces each run of digits and spaces long enough to be a phone number with one word.
+fn with_phone_numbers(text: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for c in text.chars().chain(['\0']) {
+        if c.is_ascii_digit() || (c == ' ' && !run.is_empty()) {
+            run.push(c);
+            continue;
+        }
+        if run.chars().filter(char::is_ascii_digit).count() >= PHONE_DIGITS {
+            out.push_str(&format!("{PHONE} "));
+        } else {
+            out.push_str(&run);
+        }
+        run.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
     out
+}
+
+// The matched words as they are shown to a reader.
+pub fn shown(phrase: &str) -> String {
+    phrase
+        .replace(MONEY, "money")
+        .replace(PHONE, "a number")
+        .replace(&format!("{SENTENCE_END} "), "")
 }
 
 fn ask(words: &[&str], objects: &[&str], verbs: &[&str]) -> Vec<String> {
@@ -620,11 +760,76 @@ fn both(words: &[&str], first: &[&str], second: &[&str]) -> Vec<String> {
     if found.is_empty() || also.is_empty() {
         return Vec::new();
     }
-    found.extend(
-        also.into_iter()
-            .map(|phrase| phrase.replace(MONEY, "money")),
-    );
+    found.extend(also);
     found
+}
+
+fn together(words: &[&str], first: &[&str], second: &[&str]) -> Vec<String> {
+    let (mut found, also) = (phrases(words, first), phrases(words, second));
+    if found.is_empty() || also.is_empty() {
+        return Vec::new();
+    }
+    found.extend(also);
+    found
+}
+
+// Where a matched phrase is in the text on screen, as byte ranges. The text is split into the same
+// words the matching used, so a phrase is found again whatever its capitals and punctuation.
+pub fn locate(text: &str, phrase: &str) -> Vec<(usize, usize)> {
+    let mut words: Vec<(String, usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if c.is_alphanumeric() || matches!(c, '\'' | '-' | '\u{2019}') {
+            start.get_or_insert(at);
+            continue;
+        }
+        if let Some(from) = start.take() {
+            let word = text[from..at].to_lowercase().replace('\u{2019}', "'");
+            words.push((word, from, at));
+        }
+        if matches!(c, '$' | '£' | '€') {
+            words.push((MONEY.to_string(), at, at + c.len_utf8()));
+        }
+    }
+    join_phone_numbers(&mut words);
+    let wanted: Vec<&str> = tokens(phrase)
+        .into_iter()
+        .filter(|word| *word != SENTENCE_END)
+        .collect();
+    if wanted.is_empty() || words.len() < wanted.len() {
+        return Vec::new();
+    }
+    (0..=words.len() - wanted.len())
+        .filter(|&at| {
+            wanted
+                .iter()
+                .enumerate()
+                .all(|(i, word)| words[at + i].0 == *word)
+        })
+        .map(|at| (words[at].1, words[at + wanted.len() - 1].2))
+        .collect()
+}
+
+// The same grouping of numbers as the matching uses, keeping where the number is.
+fn join_phone_numbers(words: &mut Vec<(String, usize, usize)>) {
+    let digits = |word: &str| word.chars().all(|c| c.is_ascii_digit());
+    let mut at = 0;
+    while at < words.len() {
+        let mut end = at;
+        while end < words.len() && digits(&words[end].0) {
+            end += 1;
+        }
+        if words[at..end]
+            .iter()
+            .map(|word| word.0.len())
+            .sum::<usize>()
+            >= PHONE_DIGITS
+        {
+            let joined = (PHONE.to_string(), words[at].1, words[end - 1].2);
+            words.splice(at..end, [joined]);
+        }
+        at += 1;
+    }
 }
 
 // Every kind of wording found in the text, in a fixed order.
@@ -638,6 +843,7 @@ pub fn scan(text: &str) -> Vec<Found> {
                 Rule::Phrases(list) => phrases(&words, list),
                 Rule::Requests(list) => requests(&words, list),
                 Rule::Both { first, second } => both(&words, first, second),
+                Rule::Together { first, second } => together(&words, first, second),
                 Rule::Ask { objects, verbs } => ask(&words, objects, verbs),
                 Rule::Payment { objects, verbs } => payment(&words, objects, verbs),
             };

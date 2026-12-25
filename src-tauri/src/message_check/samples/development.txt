@@ -1,0 +1,22 @@
+# Made-up text messages used while writing the rules.
+# Each line: what should happen (flag or clean), a space, then the message.
+flag Linkt: you have an unpaid toll of $6.40. Pay today to avoid a fine https://linkt-toll-payment.com/pay
+flag AusPost: your parcel is held. Confirm your address at auspost-redelivery.info
+flag Hi Mum, I dropped my phone, this is my new number. Can you text me back?
+flag Hey, I sent a 6 digit code to your phone by mistake, can you send it to me?
+flag CommBank: unusual login. If this wasn't you, call 0400 000 000 now.
+flag I can help you earn $500 a day from home. Message me on WhatsApp.
+flag Your delivery could not be delivered. Pay now to reschedule: auspost-fee.top
+flag Dad it's me, my phone is broken. Use this number. Can you transfer $300 today?
+flag Your account has been locked. Verify your identity at paypa1.com/unlock
+flag A charge of $899 was made on your account. If you did not authorise this, call us on 1800 000 111.
+clean Running 10 minutes late, see you at the cafe.
+clean Your code is 482913. Do not share it with anyone.
+clean Your parcel was delivered today. Thanks for shopping with us.
+clean Hi Mum, I will be home for dinner.
+clean Reminder: your dentist appointment is at 3pm tomorrow. Call 02 4000 0000 to reschedule.
+clean Can you send me the photos from the weekend?
+clean I sent you the file by email, let me know if it came through.
+clean Your toll account statement is ready in the app.
+clean We earn a lot less than that, I think.
+clean This is my new number, save it. See you Friday.

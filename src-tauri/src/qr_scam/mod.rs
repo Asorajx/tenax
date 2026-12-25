@@ -12,7 +12,7 @@
 // findings.rs  turns that into cards
 
 mod findings;
-mod payload;
+pub(crate) mod payload;
 
 #[cfg(test)]
 mod tests;

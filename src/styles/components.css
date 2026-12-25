@@ -1408,6 +1408,162 @@ summary.finding-header:hover .finding-chevron {
 
 
 /* =========================
+   Message Results
+   ========================= */
+
+.message-checker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* An outline around the page while something is held over it. */
+.message-checker[data-dragging] {
+  outline: 2px dashed var(--accent);
+  outline-offset: var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+.message-actions,
+.message-places {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.message-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.message-view,
+.message-results {
+  min-width: 0;
+}
+
+.message-from {
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.message-text {
+  max-height: 260px;
+  padding: var(--space-3) var(--space-4);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  line-height: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The first line of an email is its subject. */
+.message-text[data-subject]::first-line {
+  font-weight: 700;
+}
+
+/* The message sits beside the results when there is room, and stays in view as they scroll. */
+@media (min-width: 1100px) {
+  .message-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .message-view {
+    position: sticky;
+    top: var(--space-4);
+  }
+
+  .message-text {
+    max-height: 60vh;
+  }
+}
+
+.message-mark,
+.message-place {
+  --mark: var(--accent);
+  cursor: pointer;
+}
+
+.message-mark[data-status="warning"],
+.message-place[data-status="warning"] {
+  --mark: var(--status-warning);
+}
+
+.message-mark[data-status="risk"],
+.message-place[data-status="risk"] {
+  --mark: var(--status-risk);
+}
+
+/* A marked piece reads as part of the text, underlined, with its number before it. */
+.message-mark {
+  display: inline;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid var(--mark);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.message-mark > span {
+  margin-right: 4px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  vertical-align: super;
+}
+
+.message-mark[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--mark) 40%, transparent);
+  outline: 2px solid var(--mark);
+}
+
+.message-places {
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.message-place {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: 2px solid var(--mark);
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+
+.message-place[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--mark) 40%, transparent);
+}
+
+.message-results > section + section {
+  margin-top: var(--space-5);
+}
+
+.message-heading {
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.message-results [data-selected] {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--accent);
+}
+
+
+/* =========================
    About Tenax
    ========================= */
 

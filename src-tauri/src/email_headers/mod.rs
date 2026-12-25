@@ -1,52 +1,35 @@
-// Email Headers check: reads raw email headers and explains what they show.
-// It runs entirely on this PC. Nothing is sent anywhere and nothing is stored.
+// The sender checks behind the Message Checker: reads raw email headers and explains what they
+// show. It runs entirely on this PC. Nothing is sent anywhere and nothing is stored.
 //
 // parser.rs   reads the raw text into fields and pulls out addresses and results
 // findings.rs turns those into findings, with no Windows or network code in it
 
 mod findings;
-// Shared with the Email Scam Checker, which reads the same kind of header block.
 pub(crate) mod parser;
 
 use std::time::Instant;
 
 use crate::finding::{Finding, Step, count_of};
 
-// More than this is not a set of headers, so it is refused rather than slowing the app down.
-const MAX_LENGTH: usize = 1_000_000;
-
-// Called from the interface with invoke("analyse_email_headers", { raw }).
-#[tauri::command]
-pub fn analyse_email_headers(raw: String) -> Result<Vec<Finding>, String> {
-    if raw.len() > MAX_LENGTH {
-        return Err("That is too much text to be email headers.".to_string());
-    }
-
+// The sender, identity and delivery path cards for a set of headers.
+pub(crate) fn sender_findings(headers: &parser::Headers) -> Vec<Finding> {
     let started = Instant::now();
-    let headers = parser::Headers::parse(&raw);
-    if headers.len() == 0 {
-        return Err(
-            "No email headers were found. Paste the full headers, which start with lines such \
-             as Received: or From:"
-                .to_string(),
-        );
-    }
     let parse_step = Step::new(
-        "Read the pasted headers",
-        "Split the pasted text into the email's header fields",
+        "Read the headers",
+        "Split the headers into the email's header fields",
         "Header fields split by line, with folded lines joined, stopping at the first blank line",
         format!("{} read", count_of(headers.len(), "header field")),
         started,
     );
 
     let mut results = vec![
-        findings::authentication(&headers),
-        findings::identity(&headers),
-        findings::path(&headers),
+        findings::authentication(headers),
+        findings::identity(headers),
+        findings::path(headers),
     ];
     // Reading the text comes first, so its step leads the first finding's steps.
     results[0].steps.insert(0, parse_step);
-    Ok(results)
+    results
 }
 
 // =========================
@@ -70,18 +53,12 @@ Body text that is not read.";
 
     #[test]
     fn a_forged_message_is_flagged() {
-        let findings = analyse_email_headers(FORGED.to_string()).unwrap();
+        let findings = sender_findings(&parser::Headers::parse(FORGED));
         let status = |id: &str| findings.iter().find(|f| f.id == id).unwrap().status;
         assert_eq!(status("authentication"), Status::Risk);
         assert_eq!(status("identity"), Status::Warning);
         assert_eq!(findings[2].summary, "Passed through 2 servers");
         // The first finding leads with the step that read the pasted text.
-        assert_eq!(findings[0].steps[0].action, "Read the pasted headers");
-    }
-
-    #[test]
-    fn text_without_headers_is_refused() {
-        assert!(analyse_email_headers("just some words".to_string()).is_err());
-        assert!(analyse_email_headers(String::new()).is_err());
+        assert_eq!(findings[0].steps[0].action, "Read the headers");
     }
 }
