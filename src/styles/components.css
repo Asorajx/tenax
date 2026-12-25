@@ -1115,56 +1115,6 @@ summary.finding-header:hover .finding-chevron {
    Settings Layout
    ========================= */
 
-.settings {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: var(--space-6);
-}
-
-/* The sections are stacked, with the open one tinted and marked on the left, like the top navigation. */
-.settings-nav ul {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.settings-nav button {
-  position: relative;
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-muted);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--transition), color var(--transition);
-}
-
-.settings-nav button:hover {
-  background: var(--glass-hover);
-  color: var(--text);
-}
-
-.settings-nav button[aria-current="page"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--text);
-}
-
-.settings-nav button[aria-current="page"]::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-}
-
 /* A new section slides up, like the tool pages. */
 .settings-content {
   animation: rise 220ms ease-out;

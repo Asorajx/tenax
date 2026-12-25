@@ -50,7 +50,7 @@ export default function HomeMinimal({
   }, [checkPhase]);
 
   /* Only the two workspaces that are not shown above, as short ways in. */
-  const more = WORKSPACES.filter((workspace) => workspace.id === "network" || workspace.id === "passwords");
+  const more = WORKSPACES.filter((workspace) => workspace.id === "network" || workspace.id === "protect");
 
   const time = checkedAt?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -66,9 +66,9 @@ export default function HomeMinimal({
         <div className="home-intro">
           <h1>Tenax</h1>
           <div className="home-start">
-            <button type="button" className="button button-primary button-large" onClick={() => onOpen("investigate")}>
+            <button type="button" className="button button-primary button-large" onClick={() => onOpen("check")}>
               <ScanSearch size={16} strokeWidth={1.75} aria-hidden="true" />
-              Start an investigation
+              Check something
             </button>
           </div>
           <div className="home-more">
@@ -120,7 +120,7 @@ export default function HomeMinimal({
               <>
                 Checked at {time} ·{" "}
                 {unavailable > 0 && <>{unavailable} unavailable ·{" "}</>}
-                <button type="button" className="button-link" onClick={() => onOpen("device")}>
+                <button type="button" className="button-link" onClick={() => onOpenTool("windows-security")}>
                   Details
                 </button>
               </>

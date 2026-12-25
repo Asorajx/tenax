@@ -11,7 +11,7 @@ It explains what was detected, why it matters and what to do next. It does not g
 
 ## Features
 
-- Ten tools across Password Security, Scam & Phishing, Network Tools and Device Security
+- Ten tools in three workspaces: Check, Network and Protect
 - A read-only Windows security check that needs no administrator rights
 - A QR code checker that reads a code from an image without opening it
 - Every finding explained in plain language, with a recommended action and technical details

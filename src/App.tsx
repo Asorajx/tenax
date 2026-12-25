@@ -22,8 +22,8 @@ import WindowsSecurity from "./pages/WindowsSecurity";
    App
    ========================= */
 
-/* Ctrl + 1 opens Home, Ctrl + 2 to 5 open the first tool of each workspace. Ctrl + Tab and */
-/* Ctrl + Shift + Tab go round those five in order. */
+/* Ctrl + 1 opens Home, Ctrl + 2 to 4 open the first tool of each workspace. Ctrl + Tab and */
+/* Ctrl + Shift + Tab go round those four in order. */
 const SHORTCUT_PAGES = ["home", ...WORKSPACES.map((workspace) => workspace.tools[0].id)];
 
 export default function App() {
@@ -66,7 +66,7 @@ export default function App() {
 
       const shortcutPage = SHORTCUT_PAGES[Number(event.key) - 1];
       if (event.key === "Tab") {
-        /* Round the five sections: Home, then the four workspaces. From Settings, forwards goes to Home and */
+        /* Round the four sections: Home, then the three workspaces. From Settings, forwards goes to Home and */
         /* backwards to the last one. A workspace comes back to the tool last open in it. */
         const sections = SHORTCUT_PAGES;
         const here =
@@ -108,7 +108,7 @@ export default function App() {
       return <HomeMinimal onOpen={(workspace) => setPage(toolFor(workspace))} onOpenTool={setPage} onOpenFinding={openFinding} />;
     }
     if (id === "settings") {
-      return <Settings theme={theme} onThemeChange={setTheme} tab={settingsTab} onTabChange={setSettingsTab} />;
+      return <Settings theme={theme} onThemeChange={setTheme} tab={settingsTab} />;
     }
     if (tool?.id === "url-check") {
       return (
@@ -144,7 +144,13 @@ export default function App() {
 
   return (
     <>
-      <FloatingShell page={page} onNavigate={setPage} toolFor={toolFor}>
+      <FloatingShell
+        page={page}
+        onNavigate={setPage}
+        toolFor={toolFor}
+        settingsTab={settingsTab}
+        onSettingsTabChange={setSettingsTab}
+      >
         {pages}
       </FloatingShell>
       <FindBar />

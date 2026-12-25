@@ -119,15 +119,16 @@
   --divider-strong: rgba(255, 255, 255, 0.2);
   --titlebar-height: 40px;
   --switcher-height: 38px;
+  --sidebar-width: 208px;
   --page-margin: 28px;
   --content-inset: clamp(32px, 7vw, 80px);
   --content-right: clamp(28px, 4vw, 56px);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* One colour for each workspace. None is green, amber or red, which are kept for findings. */
-  --ws-investigate: #9aa8f0;
+  --ws-check: #9aa8f0;
   --ws-network: #6fb7bd;
-  --ws-passwords: #c9a0dd;
+  --ws-protect: #c9a0dd;
   --ws-device: #8fb2d9;
 }
 
@@ -136,9 +137,9 @@
   --divider: rgba(0, 0, 0, 0.12);
   --divider-strong: rgba(0, 0, 0, 0.22);
 
-  --ws-investigate: #4f5fc4;
+  --ws-check: #4f5fc4;
   --ws-network: #2f7479;
-  --ws-passwords: #87499f;
+  --ws-protect: #87499f;
   --ws-device: #3b6a9c;
 }
 

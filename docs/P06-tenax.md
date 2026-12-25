@@ -18,7 +18,7 @@ Where a check gives a single score or a "safe" verdict, it does not show what th
 
 ### 1.2 Solution
 
-Tenax groups its tools into four areas: Password Security, Scam & Phishing, Network Tools, and Device Security. Each tool follows the same structure: an input, the findings, a plain-language explanation, and a recommended action, with technical details available when needed.
+Tenax groups its tools into three workspaces: Check (links, QR codes and emails), Network (DNS, IP and certificates) and Protect (passwords and Windows security). The title bar holds the workspaces and a sidebar lists the tools of the one open, or becomes a dropdown in a small window. Each tool follows the same structure: an input, the findings, a plain-language explanation, and a recommended action, with technical details available when needed.
 
 Checks run on the device wherever possible, and each tool states what leaves the device when it runs.
 

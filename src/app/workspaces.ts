@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Laptop, ScanSearch, Network, type LucideIcon } from "lucide-react";
+import { LockKeyhole, ScanSearch, Network, type LucideIcon } from "lucide-react";
 import { TOOL_GROUPS, type Tool } from "./tools";
 
 /* =========================
@@ -19,16 +19,15 @@ export interface Workspace {
   network?: Tool["network"];
 }
 
-/* The order here is the order in the navigation and for Ctrl + 2 to 5. */
-const DEFINITIONS: { id: string; label: string; icon: LucideIcon; group: string; summary: string }[] = [
-  { id: "investigate", label: "Investigate", icon: ScanSearch, group: "phishing", summary: "Look into an email or a link." },
-  { id: "network", label: "Network", icon: Network, group: "network", summary: "Look into a domain, an address or a certificate." },
-  { id: "passwords", label: "Passwords", icon: KeyRound, group: "password", summary: "See how strong a password is and whether it has leaked." },
-  { id: "device", label: "Device", icon: Laptop, group: "device", summary: "Review the security settings on this PC." },
+/* The order here is the order in the navigation and for Ctrl + 2 to 4. */
+const DEFINITIONS: { id: string; label: string; icon: LucideIcon; groups: string[]; summary: string }[] = [
+  { id: "check", label: "Check", icon: ScanSearch, groups: ["phishing"], summary: "Look into an email or a link." },
+  { id: "network", label: "Network", icon: Network, groups: ["network"], summary: "Look into a domain, an address or a certificate." },
+  { id: "protect", label: "Protect", icon: LockKeyhole, groups: ["password", "device"], summary: "Check your passwords and this PC's security settings." },
 ];
 
 export const WORKSPACES: Workspace[] = DEFINITIONS.map((definition): Workspace => {
-  const tools = TOOL_GROUPS.find((group) => group.id === definition.group)?.tools ?? [];
+  const tools = definition.groups.flatMap((id) => TOOL_GROUPS.find((group) => group.id === id)?.tools ?? []);
   const using = tools.filter((tool) => tool.network).length;
   return {
     id: definition.id,
@@ -47,7 +46,7 @@ export function workspaceOf(toolId: string): Workspace | undefined {
 }
 
 /* Remembers which tool was open in each workspace, so opening a workspace again shows the same one. */
-/* The first time, it is the workspace's first tool, which is the URL Checker for Investigate. */
+/* The first time, it is the workspace's first tool, which is the URL Checker for Check. */
 export function useLastTools(page: string) {
   const [last, setLast] = useState<Record<string, string>>({});
   const workspace = workspaceOf(page)?.id;

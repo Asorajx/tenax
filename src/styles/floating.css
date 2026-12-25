@@ -22,20 +22,16 @@
   --ws: var(--accent);
 }
 
-.floating-shell[data-ws="investigate"] {
-  --ws: var(--ws-investigate);
+.floating-shell[data-ws="check"] {
+  --ws: var(--ws-check);
 }
 
 .floating-shell[data-ws="network"] {
   --ws: var(--ws-network);
 }
 
-.floating-shell[data-ws="passwords"] {
-  --ws: var(--ws-passwords);
-}
-
-.floating-shell[data-ws="device"] {
-  --ws: var(--ws-device);
+.floating-shell[data-ws="protect"] {
+  --ws: var(--ws-protect);
 }
 
 
@@ -154,20 +150,16 @@
   transition: background var(--transition), color var(--transition);
 }
 
-.dock-item[data-workspace="investigate"] {
-  --ws: var(--ws-investigate);
+.dock-item[data-workspace="check"] {
+  --ws: var(--ws-check);
 }
 
 .dock-item[data-workspace="network"] {
   --ws: var(--ws-network);
 }
 
-.dock-item[data-workspace="passwords"] {
-  --ws: var(--ws-passwords);
-}
-
-.dock-item[data-workspace="device"] {
-  --ws: var(--ws-device);
+.dock-item[data-workspace="protect"] {
+  --ws: var(--ws-protect);
 }
 
 .dock-item:hover {
@@ -334,79 +326,121 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
 }
 
-/* The content keeps to the left, close to the icons, and stops at a comfortable reading width. */
+/* The content stops at a comfortable reading width and sits in the middle of the space it has. */
 .floating-content .content-inner {
   max-width: 880px;
-  margin: 0;
+  margin: 0 auto;
 }
 
 
 /* =========================
-   Workspace Switcher
+   Workspace Sidebar
    ========================= */
 
-/* The tool tabs sit directly under the title bar as part of the same header, on the same surface. The page */
-/* scrolls in its own area below them. */
-.switcher {
+.sidebar {
   position: absolute;
-  inset: var(--titlebar-height) 0 auto 0;
+  inset: var(--titlebar-height) auto 0 0;
   z-index: 20;
+  width: var(--sidebar-width);
+  padding: var(--space-3) var(--space-2);
+  overflow-y: auto;
+  border-right: 1px solid var(--divider);
+}
+
+.sidebar-list {
   display: flex;
-  align-items: stretch;
-  height: var(--switcher-height);
-  padding: 0 var(--content-right) 0 var(--content-inset);
-  border-bottom: 1px solid var(--divider);
+  flex-direction: column;
+  gap: 2px;
 }
 
-/* Without a tab bar, the empty state has that much more room to centre itself in. */
-.floating-content:not([data-switcher]) {
-  --switcher-offset: 0px;
-}
-
-.floating-content[data-switcher] {
-  top: calc(var(--titlebar-height) + var(--switcher-height));
-}
-
-.switcher-tabs {
+.sidebar-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-5);
-}
-
-.switcher-tab {
-  position: relative;
-  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: var(--space-2) 0;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 0;
+  border-radius: var(--radius-md);
   background: none;
   color: var(--text-muted);
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color var(--transition);
+  transition: color var(--transition), background var(--transition);
 }
 
-.switcher-tab:hover,
-.switcher-tab[aria-selected="true"] {
+.sidebar-item:hover {
+  background: var(--glass-hover);
   color: var(--text);
 }
 
-/* The chosen tool is underlined with a thin line that sits on the divider and glides between tabs. */
-.switcher-tabs {
-  position: relative;
+/* The chosen tool is tinted in the workspace's colour, as the workspace is in the title bar. */
+.sidebar-item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--ws) 15%, transparent);
+  color: var(--text);
 }
 
-.switcher-line {
-  position: absolute;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  background: var(--ws);
-  transition: transform 220ms var(--ease), width 220ms var(--ease), background var(--transition);
+.sidebar-item[aria-selected="true"] .sidebar-icon {
+  color: var(--ws);
 }
 
-.switcher-tab .network-indicator {
-  margin-left: 0;
+.sidebar-icon {
+  flex-shrink: 0;
+}
+
+.sidebar-select {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+
+.sidebar-select select {
+  min-width: 220px;
+  padding: 3px var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.floating-content[data-sidebar] {
+  left: var(--sidebar-width);
+  padding-inline: var(--space-6);
+}
+
+/* Without the dropdown above it, the empty state has that much more room to centre itself in. */
+.floating-content {
+  --switcher-offset: 0px;
+}
+
+/* A small window puts the dropdown under the title bar and gives the content the full width. */
+@media (max-width: 899px) {
+  .sidebar {
+    inset: var(--titlebar-height) 0 auto 0;
+    display: flex;
+    align-items: center;
+    width: auto;
+    height: var(--switcher-height);
+    padding: 0 var(--content-right) 0 var(--content-inset);
+    border-right: 0;
+    border-bottom: 1px solid var(--divider);
+  }
+
+  .sidebar-list {
+    display: none;
+  }
+
+  .sidebar-select {
+    display: flex;
+  }
+
+  .floating-content[data-sidebar] {
+    --switcher-offset: var(--switcher-height);
+    top: calc(var(--titlebar-height) + var(--switcher-height));
+    left: 0;
+    padding-inline: var(--content-inset) var(--content-right);
+  }
 }
 
 
