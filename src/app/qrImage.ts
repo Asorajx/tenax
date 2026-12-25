@@ -61,9 +61,19 @@ export function imageSize(bytes: Uint8Array): { width: number; height: number } 
 /* Only one image is read at a time. Starting another shuts the first one's worker down. */
 let current: Worker | null = null;
 
+/* The four corners of a code, as fractions of the picture's width and height. */
+export type Outline = [number, number][];
+
+export interface QrRead {
+  codes: string[];
+  /* For each code, everywhere in the picture it was found. */
+  places: Outline[][];
+  incomplete: boolean;
+}
+
 /* The text of every QR code in the image, up to MAX_CODES. It is untrusted text: it is shown and */
 /* checked, and never opened. "incomplete" means the search ran out of time, so there may be more. */
-export async function readQrCodes(file: Blob): Promise<{ codes: string[]; incomplete: boolean }> {
+export async function readQrCodes(file: Blob): Promise<QrRead> {
   if (file.size > MAX_BYTES) throw new ImageProblem("That image is too large. Use one under 10 MB.");
   const size = imageSize(new Uint8Array(await file.slice(0, 1024 * 1024).arrayBuffer()));
   if (!size) throw new ImageProblem("Use a PNG or JPEG image.");
@@ -88,9 +98,10 @@ export async function readQrCodes(file: Blob): Promise<{ codes: string[]; incomp
       worker.terminate();
       if (current === worker) current = null;
     };
-    worker.onmessage = (event: MessageEvent<{ ok: boolean; codes?: string[]; incomplete?: boolean }>) => {
+    worker.onmessage = (event: MessageEvent<{ ok: boolean } & Partial<QrRead>>) => {
       finish();
-      if (event.data.ok) resolve({ codes: event.data.codes ?? [], incomplete: Boolean(event.data.incomplete) });
+      const { ok, codes = [], places = [], incomplete } = event.data;
+      if (ok) resolve({ codes, places, incomplete: Boolean(incomplete) });
       else reject(new ImageProblem("Tenax could not read that image."));
     };
     worker.onerror = () => {

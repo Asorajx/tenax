@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
-import AddressBreakdown, { type Breakdown } from "../components/AddressBreakdown";
-import FindingCard, { type Finding } from "../components/Finding";
+import type { Breakdown } from "../components/AddressBreakdown";
+import type { Finding } from "../components/Finding";
+import LinkResult from "../components/LinkResult";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 
@@ -125,15 +126,7 @@ export default function UrlChecker({ tool, handoff, onHandoffUsed }: UrlCheckerP
       {state === "done" && report && (
         <>
           <VerdictBlock verdict={report.verdict} />
-          {report.breakdown && <AddressBreakdown breakdown={report.breakdown} />}
-          <div className="findings">
-            {/* The breakdown already shows what the address card holds. */}
-            {report.findings
-              .filter((finding) => finding.id !== "address" || !report.breakdown)
-              .map((finding) => (
-                <FindingCard key={finding.id} finding={finding} />
-              ))}
-          </div>
+          <LinkResult breakdown={report.breakdown} findings={report.findings} />
           <ActivityLog
             title="URL Checker"
             findings={report.findings}

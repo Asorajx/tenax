@@ -4,7 +4,9 @@
 // A secret inside a code, such as a Wi-Fi password or a two-factor key, is never shown. Only the
 // fact that it is there is.
 
-use super::payload::{Payload, WifiSecurity, clean, hide_secrets};
+use super::payload::{
+    Payload, WifiSecurity, clean, is_special_number, links_in, mask_address, percent_decode,
+};
 use crate::finding::{Detail, Finding, Status, Verdict, detail, shorten};
 
 // How much of a text from a code is shown.
@@ -18,6 +20,18 @@ const WHY: &str = "A QR code hides what it holds until you scan it. Scammers put
 // Text from a code, cleaned of hidden characters and cut to a length that fits on a card.
 fn shown(text: &str) -> String {
     shorten(&clean(text).0, SHOWN)
+}
+
+// Text with the secrets in any link written in it hidden.
+pub fn masked_text(text: &str) -> String {
+    let mut shown = text.to_string();
+    for link in links_in(text) {
+        let (masked, hidden) = mask_address(&link);
+        if hidden {
+            shown = shown.replace(&link, &masked);
+        }
+    }
+    shown
 }
 
 fn yes_no(value: bool) -> &'static str {
@@ -62,7 +76,7 @@ pub fn header(index: usize, total: usize, payload: &Payload, hidden: bool) -> Fi
     let mut finding = match payload {
         Payload::Link(address) => {
             // A password or sign-in key in the address is not put on the screen.
-            let (address, masked) = hide_secrets(address);
+            let (address, masked) = mask_address(address);
             make(
                 Status::Info,
                 "Web link",
@@ -162,12 +176,37 @@ pub fn header(index: usize, total: usize, payload: &Payload, hidden: bool) -> Fi
                 None,
             )
         }
+        Payload::Phone(number) if is_special_number(number) => make(
+            Status::Warning,
+            "Special phone code",
+            Some(
+                "Do not dial this unless you know what it does. Codes with * or # can change phone settings.",
+            ),
+            vec![detail("Code", shown(&percent_decode(number)))],
+            None,
+        ),
         Payload::Phone(number) => make(
             Status::Info,
             "Phone number",
             None,
             vec![detail("Number", shown(number))],
             Some("Scanning may start a call."),
+        ),
+        Payload::TwoFactorTransfer => make(
+            Status::Warning,
+            "Two-factor transfer code",
+            Some(
+                "Do not scan or share this unless you made it to move your own accounts. It can give away your sign-in codes.",
+            ),
+            vec![detail("Secrets", "Included, not shown")],
+            None,
+        ),
+        Payload::Command(text) => make(
+            Status::Warning,
+            "Command text",
+            Some("Do not paste or run this. Scam instructions often ask people to run a command."),
+            vec![detail("Text", shown(&masked_text(text)))],
+            None,
         ),
         Payload::Sms { number, has_body } => make(
             Status::Info,
@@ -201,8 +240,8 @@ pub fn header(index: usize, total: usize, payload: &Payload, hidden: bool) -> Fi
             Status::Info,
             "Text only",
             None,
-            vec![detail("Text", shown(text))],
-            Some("This code holds no link."),
+            vec![detail("Text", shown(&masked_text(text)))],
+            None,
         ),
     };
 
@@ -229,12 +268,17 @@ pub fn verdict(payload: &Payload, header: &Finding) -> Verdict {
         Payload::Wifi { .. } => "This code shares a Wi-Fi network",
         Payload::Payment { .. } => "This code is a payment request",
         Payload::TwoFactor { .. } => "This code holds a two-factor secret",
+        Payload::Phone(number) if is_special_number(number) => {
+            "This code holds a special phone code"
+        }
         Payload::Phone(_) => "This code holds a phone number",
+        Payload::TwoFactorTransfer => "This code holds two-factor secrets",
+        Payload::Command(_) => "This code holds a command",
         Payload::Sms { .. } => "This code holds a text message",
         Payload::Email { .. } => "This code holds an email",
         Payload::Contact => "This code holds contact details",
         Payload::Location => "This code holds a map location",
-        Payload::Text(_) => "This code holds text, not a link",
+        Payload::Text(_) => "This code holds text",
     };
     Verdict {
         status: header.status,

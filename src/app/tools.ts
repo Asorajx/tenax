@@ -82,7 +82,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         icon: QrCode,
         summary: "Read a QR code image and check what it holds before you scan it.",
         privacy: "Runs entirely on this device. The image is read in memory and never saved or sent, and nothing in the code is opened.",
-        limits: "Reads what a code contains and checks any link's address for scam signs without visiting it, so it cannot see where a short link finally leads. It cannot tell whether a sticker has been placed over a genuine code, and a code written in an unusual text encoding may not be readable.",
+        limits: "Reads what a code contains and checks the address of any link in it for scam signs without visiting it, so it cannot see where a short link finally leads. It cannot tell whether a sticker has been placed over a genuine code, and a code written in an unusual text encoding may not be readable.",
         ready: true,
       },
       {

@@ -52,6 +52,10 @@ pub enum Payload {
     },
     Contact,
     Location,
+    // An export of two-factor accounts, such as from an authenticator app. It holds their secrets.
+    TwoFactorTransfer,
+    // Text that reads like a command to type or paste into a terminal.
+    Command(String),
     Text(String),
 }
 
@@ -221,7 +225,7 @@ fn payment(scheme: &str, text: &str) -> Option<Payload> {
 }
 
 // Turns %20 and the like back into the characters they stand for.
-fn percent_decode(text: &str) -> String {
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
@@ -280,7 +284,7 @@ fn first_part(text: &str) -> String {
 }
 
 // Whether an address part, such as "token" in ?token=abc, usually holds a password or a sign-in key.
-fn is_secret_name(name: &str) -> bool {
+pub fn is_secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
         "token",
@@ -322,13 +326,23 @@ pub fn hide_secrets(address: &str) -> (String, bool) {
         let pairs: Vec<(String, String)> = url::form_urlencoded::parse(part.as_bytes())
             .into_owned()
             .collect();
-        let secret = |name: &str, value: &str| is_secret_name(name) && !value.is_empty();
-        if !pairs.iter().any(|(name, value)| secret(name, value)) {
+        // A value can be an address with secrets of its own, such as where to go after signing in.
+        let cleaned: Vec<Option<String>> = pairs
+            .iter()
+            .map(|(name, value)| {
+                if is_secret_name(name) && !value.is_empty() {
+                    return Some("hidden".to_string());
+                }
+                let inner = value.starts_with("http").then(|| hide_secrets(value));
+                inner.and_then(|(masked, hidden)| hidden.then_some(masked))
+            })
+            .collect();
+        if cleaned.iter().all(Option::is_none) {
             return None;
         }
         let mut out = url::form_urlencoded::Serializer::new(String::new());
-        for (name, value) in &pairs {
-            out.append_pair(name, if secret(name, value) { "hidden" } else { value });
+        for ((name, value), cleaned) in pairs.iter().zip(&cleaned) {
+            out.append_pair(name, cleaned.as_deref().unwrap_or(value));
         }
         Some(out.finish())
     };
@@ -348,6 +362,126 @@ pub fn hide_secrets(address: &str) -> (String, bool) {
 
     if hidden {
         (url.to_string(), true)
+    } else {
+        (address.to_string(), false)
+    }
+}
+
+fn is_link(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["http://", "https://", "hxxp://", "hxxps://"]
+        .iter()
+        .any(|start| lower.starts_with(start))
+}
+
+// Text that reads like a command, judged by how commands are written rather than by the name of
+// a program alone, so that a sentence that mentions one is left alone.
+fn is_command(text: &str) -> bool {
+    const STARTS: &[&str] = &[
+        "powershell ",
+        "powershell.exe ",
+        "pwsh ",
+        "cmd /",
+        "cmd.exe ",
+        "mshta ",
+        "rundll32 ",
+        "regsvr32 ",
+        "certutil ",
+        "bitsadmin ",
+        "sh -c ",
+        "bash -c ",
+        "sudo ",
+        "rm -rf ",
+    ];
+    const INSIDE: &[&str] = &[
+        "invoke-expression",
+        "invoke-webrequest",
+        "downloadstring(",
+        "| iex",
+        "|iex",
+        "| sh",
+        "|sh",
+        "| bash",
+        "|bash",
+        "-encodedcommand",
+        "powershell -e",
+        "powershell -w",
+    ];
+    let lower = text.to_ascii_lowercase();
+    STARTS.iter().any(|start| lower.starts_with(start))
+        || INSIDE.iter().any(|piece| lower.contains(piece))
+}
+
+// A phone "number" with * or # is a code the phone may act on, rather than a number to call.
+pub fn is_special_number(number: &str) -> bool {
+    percent_decode(number).contains(['*', '#'])
+}
+
+// =========================
+// Links inside other content
+// =========================
+
+// The part of a word that is a link, if it is one. A bare name counts only with a real ending, so
+// that file names and email addresses are not taken for links.
+fn link_in_word(word: &str) -> Option<&str> {
+    let word = word.trim_start_matches(['(', '[', '{']);
+    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '}']);
+    let lower = word.to_ascii_lowercase();
+    if let Some(at) = [
+        "http://", "https://", "hxxp://", "hxxps://", "hxxps[", "hxxp[",
+    ]
+    .iter()
+    .filter_map(|start| lower.find(start))
+    .min()
+    {
+        return Some(&word[at..]);
+    }
+    let word = if lower.starts_with("url:") {
+        &word[4..]
+    } else {
+        word
+    };
+    let plain = word.replace("[.]", ".");
+    if plain.contains('@') || !looks_like_address(&plain) {
+        return None;
+    }
+    let host = plain.split(['/', '?', '#', ':']).next().unwrap_or("");
+    psl::suffix(host.to_ascii_lowercase().as_bytes())
+        .is_some_and(|ending| ending.is_known())
+        .then_some(word)
+}
+
+// Every link written in the text, once each, in the order they appear.
+pub fn links_in(text: &str) -> Vec<String> {
+    let text = text.replace("\\:", ":").replace("\\/", "/");
+    let mut links: Vec<String> = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '|'))
+    {
+        if let Some(link) = link_in_word(word)
+            && !links.iter().any(|known| known == link)
+        {
+            links.push(link.to_string());
+        }
+    }
+    links
+}
+
+// The parts of a code that can hold links. A Wi-Fi password and two-factor secrets are never read.
+pub fn linkable(text: &str, payload: &Payload) -> Vec<String> {
+    match payload {
+        Payload::Link(address) => vec![address.clone()],
+        Payload::Wifi { ssid, .. } => links_in(ssid),
+        Payload::TwoFactor { .. } | Payload::TwoFactorTransfer | Payload::Script(_) => Vec::new(),
+        _ => links_in(text),
+    }
+}
+
+// An address with its secrets hidden, however it was written, and whether there were any.
+pub fn mask_address(address: &str) -> (String, bool) {
+    let readable = crate::url_check::readable(address);
+    let (masked, hidden) = hide_secrets(readable.as_deref().unwrap_or(address));
+    if hidden {
+        (masked, true)
     } else {
         (address.to_string(), false)
     }
@@ -402,6 +536,9 @@ pub fn classify(text: &str) -> Payload {
             has_body: field("BODY:").is_some_and(|body| !body.is_empty()),
         };
     }
+    if upper.starts_with("OTPAUTH-MIGRATION:") {
+        return Payload::TwoFactorTransfer;
+    }
     if upper.starts_with("OTPAUTH:") {
         return two_factor(text);
     }
@@ -417,8 +554,32 @@ pub fn classify(text: &str) -> Payload {
         };
     }
 
-    if upper.starts_with("HTTP://") || upper.starts_with("HTTPS://") {
+    // Text with spaces in it is words around a link, not a link, so it is read as text below.
+    if (upper.starts_with("HTTP://") || upper.starts_with("HTTPS://"))
+        && !text.contains(char::is_whitespace)
+    {
         return Payload::Link(text.to_string());
+    }
+    // Ways a code can say "this is a link": a label before it, a bookmark record, or defanging.
+    let labelled = ["URL:", "URLTO:"]
+        .iter()
+        .find(|label| upper.starts_with(*label))
+        .map(|label| after(label).trim().to_string());
+    let bookmark = upper.starts_with("MEBKM:").then(|| {
+        split_unescaped(after("MEBKM:"), ';')
+            .into_iter()
+            .find_map(|field| field.strip_prefix("URL:").map(unescape))
+    });
+    if let Some(address) = labelled.or(bookmark.flatten())
+        && (is_link(&address) || looks_like_address(&address))
+    {
+        return Payload::Link(address);
+    }
+    if upper.starts_with("HXXP") && !text.contains(char::is_whitespace) {
+        return Payload::Link(text.to_string());
+    }
+    if is_command(text) {
+        return Payload::Command(text.to_string());
     }
     if let Some(scheme) = scheme_of(text) {
         if let Some(found) = payment(&scheme, text) {

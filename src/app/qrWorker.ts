@@ -87,6 +87,8 @@ async function read({ file, width, height, maxCodes, budgetMs }: Request) {
   const pixels = context.getImageData(0, 0, width, height);
 
   const codes: string[] = [];
+  /* Where each code was found, as fractions of the picture, so it can be outlined at any size. */
+  const places: [number, number][][][] = [];
   let incomplete = false;
   for (let attempt = 0; attempt < maxCodes; attempt++) {
     if (performance.now() > deadline) {
@@ -96,14 +98,26 @@ async function read({ file, width, height, maxCodes, budgetMs }: Request) {
     const { code, left, top, timedOut } = findCode(pixels, deadline);
     if (timedOut) incomplete = true;
     if (!code) break;
-    if (code.data && !codes.includes(code.data)) codes.push(code.data);
     const where = code.location;
-    blank(
-      pixels,
-      [where.topLeftCorner, where.topRightCorner, where.bottomLeftCorner, where.bottomRightCorner].map((corner) => ({ x: corner.x + left, y: corner.y + top })),
-    );
+    const corners = [where.topLeftCorner, where.topRightCorner, where.bottomRightCorner, where.bottomLeftCorner].map((corner) => ({ x: corner.x + left, y: corner.y + top }));
+    if (code.data) {
+      /* The same code twice in a picture is one result with two places. */
+      let at = codes.indexOf(code.data);
+      if (at === -1) {
+        at = codes.push(code.data) - 1;
+        places.push([]);
+      }
+      places[at].push(corners.map((corner) => [corner.x / width, corner.y / height]));
+    }
+    blank(pixels, corners);
   }
-  return { codes, incomplete };
+  /* Numbered the way they are read: top to bottom, then left to right. Codes whose tops are close */
+  /* count as one row. */
+  const corner = (at: number, axis: number) => Math.min(...places[at][0].map((point) => point[axis]));
+  const order = codes
+    .map((_, at) => at)
+    .sort((a, b) => (Math.abs(corner(a, 1) - corner(b, 1)) > 0.08 ? corner(a, 1) - corner(b, 1) : corner(a, 0) - corner(b, 0)));
+  return { codes: order.map((at) => codes[at]), places: order.map((at) => places[at]), incomplete };
 }
 
 self.onmessage = async (event: MessageEvent<Request>) => {

@@ -56,7 +56,7 @@ export interface Finding {
 }
 
 /* Each status has its own icon shape and label, so colour is never the only signal. */
-const STATUSES: Record<FindingStatus, { label: string; icon: LucideIcon }> = {
+export const STATUSES: Record<FindingStatus, { label: string; icon: LucideIcon }> = {
   ok: { label: "No issue found", icon: CircleCheck },
   info: { label: "Note", icon: Info },
   limited: { label: "Limited analysis", icon: BadgeInfo },

@@ -96,6 +96,25 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setTheme, page, toolFor]);
 
+  /* The window takes dropped files itself, so one dropped where nothing expects it must not make */
+  /* the window open it. Text can still be dragged into a text box. */
+  useEffect(() => {
+    function refuse(event: DragEvent) {
+      /* A page that takes the drop has already handled it. */
+      if (event.defaultPrevented) return;
+      const typing = event.target instanceof Element && event.target.closest("input, textarea");
+      if (typing && !event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      if (event.type === "dragover" && event.dataTransfer) event.dataTransfer.dropEffect = "none";
+    }
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+
   /* Every page that has been opened stays loaded, so a tool keeps its results */
   /* when you switch to another page and come back. */
   const [opened, setOpened] = useState([page]);

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ImageProblem, MAX_CODES, readQrCodes } from "../app/qrImage";
+import { ImageProblem, MAX_CODES, readQrCodes, type Outline } from "../app/qrImage";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
-import FindingCard, { type Finding } from "../components/Finding";
+import type { Finding } from "../components/Finding";
+import QrPreview from "../components/QrPreview";
+import QrResult, { type QrCode } from "../components/QrResult";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 
@@ -14,6 +16,13 @@ import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 interface QrReport {
   verdict: Verdict;
   findings: Finding[];
+  codes: QrCode[];
+}
+
+/* The picture that was checked and where its codes are, kept only while its results are showing. */
+interface Checked {
+  image: Blob;
+  places: Outline[][];
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
@@ -25,6 +34,10 @@ export default function QrChecker({ tool }: { tool: Tool }) {
   const [error, setError] = useState("");
   /* Said above the results when they may not be everything in the image. */
   const [note, setNote] = useState("");
+  const [checked, setChecked] = useState<Checked | null>(null);
+  /* The code whose result is open and whose outline is marked. */
+  const [selected, setSelected] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
@@ -35,10 +48,12 @@ export default function QrChecker({ tool }: { tool: Tool }) {
   /* code is opened, and the image itself never leaves this page. */
   async function check(image: Blob) {
     const mine = ++latest.current;
+    setReport(null);
+    setChecked(null);
     setState("loading");
     const started = performance.now();
     try {
-      const { codes, incomplete } = await readQrCodes(image);
+      const { codes, places, incomplete } = await readQrCodes(image);
       if (mine !== latest.current) return;
       /* A code that could not be read is not a safe one, and the message says so. */
       if (codes.length === 0) {
@@ -51,6 +66,11 @@ export default function QrChecker({ tool }: { tool: Tool }) {
       const result = await invoke<QrReport>("check_qr", { payloads: codes });
       if (mine !== latest.current) return;
       setReport(result);
+      setChecked({ image, places });
+      /* The most serious code is opened first. Statuses are listed from most to least serious. */
+      const order = ["risk", "warning", "unknown", "limited", "info", "ok"];
+      const ranks = result.codes.map((code) => order.indexOf(code.status));
+      setSelected(ranks.indexOf(Math.min(...ranks)));
       setNote(
         incomplete
           ? "The search stopped early, so other codes in the image may not have been read."
@@ -85,6 +105,62 @@ export default function QrChecker({ tool }: { tool: Tool }) {
     return () => document.removeEventListener("paste", onPaste);
   }, []);
 
+  /* An image can also be dropped anywhere on this page. */
+  useEffect(() => {
+    const showing = () => root.current !== null && root.current.offsetParent !== null;
+    const holdsFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+
+    function onDragOver(event: DragEvent) {
+      if (!showing() || !holdsFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      setDragging(true);
+    }
+    function onDragLeave(event: DragEvent) {
+      if (!event.relatedTarget) setDragging(false);
+    }
+    function onDrop(event: DragEvent) {
+      setDragging(false);
+      if (!showing() || !holdsFiles(event)) return;
+      event.preventDefault();
+      const file = event.dataTransfer?.files[0];
+      if (file) void check(file);
+    }
+
+    document.addEventListener("dragover", onDragOver);
+    document.addEventListener("dragleave", onDragLeave);
+    document.addEventListener("drop", onDrop);
+    return () => {
+      document.removeEventListener("dragover", onDragOver);
+      document.removeEventListener("dragleave", onDragLeave);
+      document.removeEventListener("drop", onDrop);
+    };
+  }, []);
+
+  /* Removes the picture and everything read from it, and drops a check that is still running. */
+  function clear() {
+    latest.current++;
+    setState("idle");
+    setReport(null);
+    setChecked(null);
+    setNote("");
+    setError("");
+  }
+
+  /* The preview and the result lead to each other. */
+  function show(index: number) {
+    setSelected(index);
+    requestAnimationFrame(() => document.getElementById(`qr-result-${index + 1}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  }
+
+  const preview = useMemo(
+    () =>
+      checked && report
+        ? report.codes.map((code, index) => ({ places: checked.places[index] ?? [], status: code.status, secret: code.secret }))
+        : [],
+    [checked, report],
+  );
+
   /* The file picker is hidden, and the button opens it. The same file can be chosen twice in a row. */
   function chosen(files: FileList | null) {
     const image = files?.[0];
@@ -93,14 +169,19 @@ export default function QrChecker({ tool }: { tool: Tool }) {
   }
 
   const again = state === "done" && (
-    <button type="button" className="button button-primary" onClick={() => picker.current?.click()}>
-      Check another
-    </button>
+    <div className="qr-actions">
+      <button type="button" className="button" onClick={clear}>
+        Clear
+      </button>
+      <button type="button" className="button button-primary" onClick={() => picker.current?.click()}>
+        Check another
+      </button>
+    </div>
   );
 
   return (
     <ToolPage tool={tool} info={<p>{tool.privacy}</p>} action={again}>
-      <div className="qr-checker" ref={root}>
+      <div className="qr-checker" ref={root} data-dragging={dragging || undefined}>
         <input
           ref={picker}
           type="file"
@@ -123,7 +204,7 @@ export default function QrChecker({ tool }: { tool: Tool }) {
               <tool.icon className="hero-icon-fill" size={28} strokeWidth={1.5} aria-hidden="true" />
             </div>
             <div className="hero-text" role="status">
-              <h2>{state === "loading" ? "Reading the image…" : "Paste or choose a QR code image"}</h2>
+              <h2>{state === "loading" ? "Reading the image…" : "Paste, drop or choose a QR code image"}</h2>
             </div>
             <button
               type="button"
@@ -144,11 +225,21 @@ export default function QrChecker({ tool }: { tool: Tool }) {
               </div>
             )}
             <VerdictBlock verdict={report.verdict} />
-            <div className="findings">
-              {report.findings.map((finding) => (
-                /* What the code holds is the point, so its own card starts open. The address cards do not. */
-                <FindingCard key={finding.id} finding={finding} expanded={/^qr-\d+$/.test(finding.id)} />
-              ))}
+            <div className="qr-layout">
+              {checked && <QrPreview image={checked.image} codes={preview} selected={selected} onSelect={show} />}
+              <div className="qr-results">
+                {report.codes.map((code, index) => (
+                  <QrResult
+                    key={code.card}
+                    code={code}
+                    number={index + 1}
+                    several={report.codes.length > 1}
+                    open={report.codes.length === 1 || index === selected}
+                    onOpen={() => show(index)}
+                    findings={report.findings}
+                  />
+                ))}
+              </div>
             </div>
             <ActivityLog
               title="QR Code Checker"

@@ -189,6 +189,16 @@ fn parts(url: &Url) -> Vec<Detail> {
     rows
 }
 
+// What was typed, as the address it stands for: brackets removed, defanging undone and a scheme
+// added. None when it cannot be read as an address.
+pub(crate) fn readable(input: &str) -> Option<String> {
+    let input = unwrap(input);
+    let plain = refang(input);
+    normalise(plain.as_deref().unwrap_or(input))
+        .ok()
+        .map(|(address, _)| address)
+}
+
 // =========================
 // Breakdown
 // =========================
