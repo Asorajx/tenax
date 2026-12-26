@@ -315,8 +315,10 @@ pub(crate) mod tests {
 
     // The only files that may contain code that reaches outside this PC. If a new file needs to,
     // it must be added here on purpose, and be put behind the switch.
-    const NETWORK_FILES: [&str; 6] = [
+    const NETWORK_FILES: [&str; 7] = [
         "breached_passwords/lookup.rs",
+        // Tests only, on sockets that stay inside this PC.
+        "connections/tests.rs",
         "dns_lookup/resolver.rs",
         "ip_info/external.rs",
         "tls_check/mod.rs",
@@ -355,7 +357,7 @@ pub(crate) mod tests {
     }
 
     // The commands the interface can call that never go online.
-    const OFFLINE_COMMANDS: [&str; 19] = [
+    const OFFLINE_COMMANDS: [&str; 20] = [
         "cancel_tls",
         "cancel_web_check",
         "preview_page",
@@ -370,6 +372,7 @@ pub(crate) mod tests {
         "network_access",
         "open_settings",
         "set_network_access",
+        "check_connections",
         "check_my_network",
         "subnet_halves",
         "subnet_info",

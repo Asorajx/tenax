@@ -1,0 +1,125 @@
+/* =========================
+   Connections
+   ========================= */
+
+.connections-views {
+  align-self: flex-start;
+}
+
+.connections-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.connections-filters input,
+.connections-filters select {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.connections-filters input {
+  flex: 1 1 220px;
+}
+
+.connections-filters input:focus-visible,
+.connections-filters select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.connections-count,
+.connections-sub {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.connections-list,
+.connections-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connections-list > li {
+  border-bottom: 1px solid var(--border);
+}
+
+.connections-list summary {
+  cursor: pointer;
+}
+
+.connections-list > li > details > summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-3);
+  padding: var(--space-2) 0;
+  list-style: none;
+}
+
+.connections-list > li > details > summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.connections-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.connections-warned {
+  padding: 0 6px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  color: var(--warning);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.connections-total {
+  grid-area: 1 / 2 / span 2;
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+
+.connections-list > li > details[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.connections-body {
+  padding: 0 0 var(--space-3) var(--space-3);
+}
+
+.connections-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) 0;
+}
+
+.connections-protocol {
+  width: 2.5em;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.connections-rows code {
+  overflow-wrap: anywhere;
+}
+
+.connections-udp summary {
+  padding: var(--space-1) 0;
+  color: var(--text-muted);
+}

@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   AppWindow,
   Calculator,
   FileBadge,
@@ -168,6 +169,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "See how this PC is connected, which devices it has talked to and whether anything looks altered.",
         privacy: "Reads the connections, remembered devices, Wi-Fi security, proxy settings and hosts file that Windows already holds. Nothing is changed, sent or saved, and addresses are left out of the copied log.",
         limits: "Lists only devices this PC has recently talked to, and cannot see how they are wired. One reading cannot show that you are being attacked or that a network is safe. Newer versions of Windows need location access before they give Wi-Fi details.",
+        ready: true,
+      },
+      {
+        id: "connections",
+        label: "Connections",
+        icon: ArrowLeftRight,
+        summary: "See which programs are waiting for connections and what they are connected to now.",
+        privacy: "Reads the connection list, running programs, services and signatures that Windows already holds. Nothing is changed, sent or saved, and addresses and file locations are left out of the copied log.",
+        limits: "One moment in time, so short connections can be missed. Without admin rights some locations and signatures cannot be read. A valid signature does not make a program trustworthy, and a waiting port may still be blocked by the firewall.",
         ready: true,
       },
     ],

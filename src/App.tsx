@@ -5,6 +5,7 @@ import { useLastTools, workspaceOf, WORKSPACES } from "./app/workspaces";
 import { ALL_TOOLS } from "./app/tools";
 import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
+import Connections from "./pages/Connections";
 import BreachedPasswords from "./pages/BreachedPasswords";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
@@ -182,6 +183,7 @@ export default function App() {
         />
       );
     }
+    if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;
     if (tool?.id === "my-network") return <MyNetwork tool={tool} />;
     if (tool?.id === "subnet-calc") return <SubnetCalculator tool={tool} />;
     if (tool?.id === "web-check") {

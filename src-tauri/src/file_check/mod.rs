@@ -17,7 +17,7 @@ mod pdf;
 mod script;
 mod shortcut;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(test)]
 mod tests;

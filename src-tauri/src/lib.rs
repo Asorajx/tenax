@@ -1,4 +1,5 @@
 mod breached_passwords;
+mod connections;
 mod dns_lookup;
 mod email_headers;
 mod email_scam;
@@ -56,6 +57,7 @@ pub fn run() {
             network::set_network_access,
             qr_scam::check_qr,
             url_check::check_url,
+            connections::check_connections,
             my_network::check_my_network,
             subnet::subnet_halves,
             subnet::subnet_info,
