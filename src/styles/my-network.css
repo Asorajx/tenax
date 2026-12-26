@@ -1,0 +1,147 @@
+/* =========================
+   My Network
+   ========================= */
+
+.network-views {
+  align-self: flex-start;
+}
+
+.network-devices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.network-devices li,
+.network-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.network-devices li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.network-device-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.network-tag {
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+/* =========================
+   Map
+   ========================= */
+
+.network-map {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.network-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 150px;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+button.network-node {
+  cursor: pointer;
+}
+
+button.network-node[aria-pressed="true"],
+button.network-node:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  outline: 0;
+}
+
+.network-node code {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.network-link {
+  height: 24px;
+  border-left: 2px solid var(--text-muted);
+}
+
+.network-map ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  justify-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--text-faint);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+/* How each device is joined to the router. */
+.network-map li .network-node {
+  border: 2px solid var(--text-muted);
+}
+
+.network-map li[data-assumed="true"] .network-node {
+  border-style: dashed;
+}
+
+.network-map li .network-node[aria-pressed="true"],
+.network-map li .network-node:focus-visible {
+  border-color: var(--accent);
+}
+
+.network-link[data-assumed="true"] {
+  border-left-style: dashed;
+}
+
+.network-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.network-legend span:first-child::before,
+.network-legend span[data-assumed="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid var(--text-muted);
+}
+
+.network-legend span[data-assumed="true"]::before {
+  border-top-style: dashed;
+}

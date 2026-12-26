@@ -10,6 +10,7 @@ import {
   MailSearch,
   MonitorCheck,
   Network,
+  Router,
   QrCode,
   type LucideIcon,
 } from "lucide-react";
@@ -158,6 +159,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Work out network ranges, split them and plan subnets.",
         privacy: "Runs entirely on this device. It only does arithmetic on what you type, and does not look at your network or save anything.",
         limits: "Works out ranges from what is typed, and cannot tell what a real network uses or contains. The split picture holds up to 64 blocks, and IPv6 is split no further than /64. The planner works with IPv4 only.",
+        ready: true,
+      },
+      {
+        id: "my-network",
+        label: "My Network",
+        icon: Router,
+        summary: "See how this PC is connected, which devices it has talked to and whether anything looks altered.",
+        privacy: "Reads the connections, remembered devices, Wi-Fi security, proxy settings and hosts file that Windows already holds. Nothing is changed, sent or saved, and addresses are left out of the copied log.",
+        limits: "Lists only devices this PC has recently talked to, and cannot see how they are wired. One reading cannot show that you are being attacked or that a network is safe. Newer versions of Windows need location access before they give Wi-Fi details.",
         ready: true,
       },
     ],

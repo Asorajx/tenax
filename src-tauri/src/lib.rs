@@ -8,6 +8,7 @@ mod finding;
 mod form_history;
 mod ip_info;
 mod message_check;
+mod my_network;
 mod network;
 mod qr_scam;
 mod subnet;
@@ -55,6 +56,7 @@ pub fn run() {
             network::set_network_access,
             qr_scam::check_qr,
             url_check::check_url,
+            my_network::check_my_network,
             subnet::subnet_halves,
             subnet::subnet_info,
             subnet::subnet_plan,

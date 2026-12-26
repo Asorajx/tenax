@@ -9,6 +9,7 @@ import BreachedPasswords from "./pages/BreachedPasswords";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
 import MessageChecker from "./pages/MessageChecker";
+import MyNetwork from "./pages/MyNetwork";
 import FileChecker from "./pages/FileChecker";
 import SubnetCalculator from "./pages/SubnetCalculator";
 import TlsCertificate from "./pages/TlsCertificate";
@@ -181,6 +182,7 @@ export default function App() {
         />
       );
     }
+    if (tool?.id === "my-network") return <MyNetwork tool={tool} />;
     if (tool?.id === "subnet-calc") return <SubnetCalculator tool={tool} />;
     if (tool?.id === "web-check") {
       return <WebsiteSecurity tool={tool} onSend={sendTo} />;

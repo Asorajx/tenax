@@ -355,7 +355,7 @@ pub(crate) mod tests {
     }
 
     // The commands the interface can call that never go online.
-    const OFFLINE_COMMANDS: [&str; 18] = [
+    const OFFLINE_COMMANDS: [&str; 19] = [
         "cancel_tls",
         "cancel_web_check",
         "preview_page",
@@ -370,6 +370,7 @@ pub(crate) mod tests {
         "network_access",
         "open_settings",
         "set_network_access",
+        "check_my_network",
         "subnet_halves",
         "subnet_info",
         "subnet_plan",
