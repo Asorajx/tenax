@@ -17,10 +17,15 @@ use sha2::{Digest, Sha256};
 
 use super::detect::{self, Alert, Found, RULES, Singles};
 use super::event;
+use super::report::{self, Marked, Report};
 
 // Marks a database as a Tenax case ("TNXC"), and the version of its tables.
 const APPLICATION_ID: i32 = 0x544E_5843;
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
+
+// The folder reports are saved in, and the most events that can be marked for one.
+const EXPORTS: &str = "exports";
+const MOST_MARKS: i64 = 500;
 
 // Rows the rules start with: how many failed sign-ins, within how many minutes.
 const FAILURES: u32 = 10;
@@ -80,6 +85,12 @@ const UPGRADE_3: &str = "
 CREATE TABLE decisions (key TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE indicators (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, value TEXT NOT NULL);
 CREATE TABLE settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+";
+
+// What version 4 added: marked events, and the user's notes and conclusion.
+const UPGRADE_4: &str = "
+CREATE TABLE marks (event INTEGER PRIMARY KEY, note TEXT NOT NULL);
+CREATE TABLE texts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
 // Where the evidence came from, noted when it is added.
@@ -150,6 +161,14 @@ pub struct Filter {
     pub oldest_first: bool,
     // Only these events, such as the ones behind an alert.
     pub ids: Vec<i64>,
+    // Only marked events.
+    pub marked: bool,
+}
+
+#[derive(Serialize)]
+pub struct Mark {
+    pub event: i64,
+    pub note: String,
 }
 
 #[derive(Serialize)]
@@ -190,6 +209,9 @@ pub struct Case {
     pub created: i64,
     pub evidence: Vec<Evidence>,
     pub history: Vec<Entry>,
+    pub notes: String,
+    pub conclusion: String,
+    pub marks: Vec<Mark>,
 }
 
 #[derive(Serialize)]
@@ -311,6 +333,7 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf, String> {
             transaction.execute_batch(SCHEMA)?;
             transaction.execute_batch(UPGRADE_2)?;
             transaction.execute_batch(UPGRADE_3)?;
+            transaction.execute_batch(UPGRADE_4)?;
             transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
             transaction.pragma_update(None, "user_version", VERSION)?;
             transaction.execute(
@@ -360,7 +383,10 @@ fn connect(folder: &Path) -> Result<Connection, String> {
             if version < 2 {
                 transaction.execute_batch(UPGRADE_2)?;
             }
-            transaction.execute_batch(UPGRADE_3)?;
+            if version < 3 {
+                transaction.execute_batch(UPGRADE_3)?;
+            }
+            transaction.execute_batch(UPGRADE_4)?;
             transaction.pragma_update(None, "user_version", VERSION)
         })?;
     }
@@ -422,7 +448,16 @@ pub fn load(folder: &Path) -> Result<Case, String> {
         })
         .and_then(Iterator::collect)
         .map_err(database)?;
+    let text = |name: &str| written(&connection, name);
+    let (notes, conclusion) = (
+        text("notes").map_err(database)?,
+        text("conclusion").map_err(database)?,
+    );
+    let marks = marks(&connection).map_err(database)?;
     Ok(Case {
+        notes,
+        conclusion,
+        marks,
         folder: folder.display().to_string(),
         name,
         created,
@@ -742,6 +777,9 @@ fn conditions(filter: &Filter) -> (String, Vec<Value>) {
     }
     if let Some(to) = filter.to {
         add("events.time <= ?", to.into());
+    }
+    if filter.marked {
+        add("events.id IN (SELECT event FROM marks)", Value::Null);
     }
     if !filter.ids.is_empty() {
         // Numbers from the database itself, so they can be written into the question.
@@ -1113,6 +1151,163 @@ pub fn set_thresholds(folder: &Path, failures: u32, minutes: u32) -> Result<(), 
     })
 }
 
+fn written(connection: &Connection, name: &str) -> rusqlite::Result<String> {
+    let saved = connection
+        .query_row("SELECT value FROM texts WHERE name = ?1", [name], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(saved.unwrap_or_default())
+}
+
+fn marks(connection: &Connection) -> rusqlite::Result<Vec<Mark>> {
+    let mut statement = connection.prepare("SELECT event, note FROM marks ORDER BY event")?;
+    statement
+        .query_map([], |row| {
+            Ok(Mark {
+                event: row.get(0)?,
+                note: row.get(1)?,
+            })
+        })?
+        .collect()
+}
+
+// Saves the notes and the conclusion. The history keeps the earlier text.
+pub fn write_texts(folder: &Path, notes: &str, conclusion: &str) -> Result<(), String> {
+    let mut connection = connect(folder)?;
+    let changes: Vec<(&str, &str, &str)> = [
+        ("notes", "Notes saved", notes.trim()),
+        ("conclusion", "Conclusion saved", conclusion.trim()),
+    ]
+    .into_iter()
+    .filter(|(name, _, value)| written(&connection, name).is_ok_and(|held| held != *value))
+    .collect();
+    if changes
+        .iter()
+        .any(|(_, _, value)| value.chars().count() > 20_000)
+    {
+        return Err("Keep each to 20,000 characters.".to_string());
+    }
+    change(&mut connection, |transaction| {
+        for (name, action, value) in &changes {
+            transaction.execute(
+                "INSERT OR REPLACE INTO texts (name, value) VALUES (?1, ?2)",
+                params![name, value],
+            )?;
+            record(transaction, action, value)?;
+        }
+        Ok(())
+    })
+}
+
+// Marks an event for the report with a note, or unmarks it when there is no note to keep.
+pub fn mark(folder: &Path, id: i64, note: Option<&str>) -> Result<(), String> {
+    let mut connection = connect(folder)?;
+    let (summary, time): (String, String) = connection
+        .query_row(
+            "SELECT summary, time_text FROM events WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(database)?
+        .ok_or("That event is no longer in the case.")?;
+    let about = format!("{} · {time}", event::hide(&summary));
+    let note = note.map(str::trim);
+    if note.is_some_and(|note| note.chars().count() > 2000) {
+        return Err("Keep a note to 2,000 characters.".to_string());
+    }
+    let full: bool = connection
+        .query_row(
+            "SELECT COUNT(*) >= ?1 AND NOT EXISTS (SELECT 1 FROM marks WHERE event = ?2) FROM marks",
+            params![MOST_MARKS, id],
+            |row| row.get(0),
+        )
+        .map_err(database)?;
+    if note.is_some() && full {
+        return Err(format!("A case takes up to {MOST_MARKS} marked events."));
+    }
+    change(&mut connection, |transaction| match note {
+        Some(note) => {
+            transaction.execute(
+                "INSERT OR REPLACE INTO marks (event, note) VALUES (?1, ?2)",
+                params![id, note],
+            )?;
+            let note = if note.is_empty() {
+                String::new()
+            } else {
+                format!(" · {note}")
+            };
+            record(transaction, "Event marked", &format!("{about}{note}"))
+        }
+        None => {
+            transaction.execute("DELETE FROM marks WHERE event = ?1", [id])?;
+            record(transaction, "Event unmarked", &about)
+        }
+    })
+}
+
+fn marked_events(connection: &Connection) -> rusqlite::Result<Vec<Marked>> {
+    let mut statement = connection.prepare(
+        "SELECT time, code, evidence.name, events.computer, summary, marks.note, raw \
+         FROM marks JOIN events ON events.id = marks.event \
+         JOIN evidence ON evidence.id = events.evidence ORDER BY time, record",
+    )?;
+    statement
+        .query_map([], |row| {
+            let summary: String = row.get(4)?;
+            let raw: String = row.get(6)?;
+            Ok(Marked {
+                time: row.get(0)?,
+                code: row.get(1)?,
+                source: row.get(2)?,
+                computer: row.get(3)?,
+                summary: event::hide(&summary),
+                note: row.get(5)?,
+                fields: event::parse(&raw)
+                    .map(|found| found.fields)
+                    .unwrap_or_default(),
+            })
+        })?
+        .collect()
+}
+
+// Checks the evidence, writes the report into the case and returns where it is.
+pub fn save_report(folder: &Path) -> Result<PathBuf, String> {
+    let checked = verify(folder)?;
+    let made = now() * 1000;
+    let page = report::html(&Report {
+        made,
+        case: load(folder)?,
+        checked,
+        alerts: alerts(folder)?,
+        marked: marked_events(&connect(folder)?).map_err(database)?,
+    });
+    let exports = folder.join(EXPORTS);
+    let failed = |error: io::Error| format!("The report could not be saved. {error}");
+    fs::create_dir_all(&exports).map_err(failed)?;
+    let name = report::file_name(made);
+    let path = exports.join(&name);
+    // It never replaces a report already there.
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(failed)?;
+    file.write_all(page.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(failed)?;
+    let fingerprint = hex(Sha256::digest(page.as_bytes()).as_slice());
+    change(&mut connect(folder)?, |transaction| {
+        record(
+            transaction,
+            "Report saved",
+            &format!("{name} · SHA-256 {fingerprint}"),
+        )
+    })?;
+    Ok(path)
+}
+
 // The XML of one event, as the log had it.
 pub fn raw_event(folder: &Path, id: i64) -> Result<String, String> {
     connect(folder)?
@@ -1144,7 +1339,11 @@ pub fn remove(
         discard(&path)?;
     }
     change(&mut connection, |transaction| {
-        // The events came from the copy that is leaving, so they leave with it.
+        // The events came from the copy that is leaving, so they and their marks leave with it.
+        transaction.execute(
+            "DELETE FROM marks WHERE event IN (SELECT id FROM events WHERE evidence = ?1)",
+            [id],
+        )?;
         transaction.execute("DELETE FROM events WHERE evidence = ?1", [id])?;
         transaction.execute(
             "UPDATE evidence SET removed = ?1 WHERE id = ?2",
@@ -1603,6 +1802,67 @@ mod tests {
         })
         .unwrap();
         assert!(alerts(&case).unwrap().alerts.is_empty());
+        clear(&root, &case);
+    }
+
+    #[test]
+    fn notes_marks_and_the_report() {
+        let root = scratch("report");
+        let case = create(&root, "Report & co").unwrap();
+        let sample = super::super::event::tests::sample;
+        let data = "<Data Name='TargetUserName'>sam</Data><Data Name='Password'>hunter2</Data>\
+                    <Data Name='Extra'>&lt;script&gt;bad()&lt;/script&gt;</Data>";
+        let id = log_of(
+            &case,
+            "a.evtx",
+            &[sample(4625, "2026-01-02T00:00:00Z", data)],
+        );
+        let marked = Filter {
+            marked: true,
+            ..Filter::default()
+        };
+        let event = search(&case, &Filter::default(), 0).unwrap().rows[0].id;
+        assert_eq!(search(&case, &marked, 0).unwrap().total, 0);
+        assert!(mark(&case, event + 1, Some("")).is_err());
+        mark(&case, event, Some(" first look ")).unwrap();
+        assert_eq!(search(&case, &marked, 0).unwrap().total, 1);
+        assert_eq!(load(&case).unwrap().marks[0].note, "first look");
+
+        write_texts(&case, "note one", "it was me").unwrap();
+        let before = load(&case).unwrap().history.len();
+        write_texts(&case, "note one", "it was me").unwrap();
+        assert_eq!(load(&case).unwrap().history.len(), before);
+        write_texts(&case, "note two", "it was me").unwrap();
+        let held = load(&case).unwrap();
+        assert_eq!(
+            (held.notes.as_str(), held.conclusion.as_str()),
+            ("note two", "it was me")
+        );
+        assert!(held.history.iter().any(|entry| entry.detail == "note one"));
+
+        let path = save_report(&case).unwrap();
+        let page = fs::read_to_string(&path).unwrap();
+        for wanted in [
+            "it was me",
+            "note two",
+            "first look",
+            "Report &amp; co",
+            "&lt;script&gt;",
+        ] {
+            assert!(page.contains(wanted), "{wanted}");
+        }
+        assert!(!page.contains("hunter2") && !page.contains("<script"));
+        assert!(verify(&case).unwrap().history_intact);
+        assert_eq!(verify(&case).unwrap().problems(), 0);
+
+        mark(&case, event, None).unwrap();
+        assert!(load(&case).unwrap().marks.is_empty());
+        mark(&case, event, Some("")).unwrap();
+        remove(&case, id, |path| {
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(load(&case).unwrap().marks.is_empty());
         clear(&root, &case);
     }
 

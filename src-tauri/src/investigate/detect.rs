@@ -424,7 +424,12 @@ mod tests {
     }
 
     // Source, event number, recorded fields, and the rule that should fire.
-    type Case = (&'static str, u32, &'static [(&'static str, &'static str)], &'static str);
+    type Case = (
+        &'static str,
+        u32,
+        &'static [(&'static str, &'static str)],
+        &'static str,
+    );
 
     fn rules_of(events: &[Found]) -> Vec<&'static str> {
         let mut singles = Singles::default();

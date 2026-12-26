@@ -7,6 +7,7 @@ import type { CaseView } from "./app/cases";
 import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
 import Alerts from "./pages/Alerts";
+import Report from "./pages/Report";
 import Cases from "./pages/Cases";
 import Connections from "./pages/Connections";
 import DnsLookup from "./pages/DnsLookup";
@@ -205,7 +206,7 @@ export default function App() {
     if (tool?.id === "timeline") {
       /* The key gives each case its own search. */
       return (
-        <Timeline key={openCase?.folder ?? ""} tool={tool} openCase={openCase} onShowCases={() => setPage("cases")} onShowEvidence={() => setPage("evidence")} />
+        <Timeline key={openCase?.folder ?? ""} tool={tool} openCase={openCase} onOpenCase={setOpenCase} onShowCases={() => setPage("cases")} onShowEvidence={() => setPage("evidence")} />
       );
     }
     if (tool?.id === "alerts") {
@@ -219,6 +220,9 @@ export default function App() {
           onShowEvidence={() => setPage("evidence")}
         />
       );
+    }
+    if (tool?.id === "report") {
+      return <Report key={openCase?.folder ?? ""} tool={tool} openCase={openCase} onOpenCase={setOpenCase} onShowCases={() => setPage("cases")} />;
     }
     if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;
     if (tool?.id === "my-network") return <MyNetwork tool={tool} onSend={sendTo} />;

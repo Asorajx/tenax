@@ -189,6 +189,25 @@
   border-left: 2px solid var(--border-strong);
 }
 
+.case-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.case-text textarea {
+  padding: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-base);
+  resize: vertical;
+}
+
 /* Keeps each name and value on one row of the list. */
 .case-field {
   display: contents;

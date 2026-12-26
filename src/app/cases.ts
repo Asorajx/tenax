@@ -30,6 +30,10 @@ export interface CaseView {
   evidence: Evidence[];
   history: { time: number; action: string; detail: string; hash: string }[];
   synced: boolean;
+  notes: string;
+  conclusion: string;
+  /* The events marked for the report. */
+  marks: { event: number; note: string }[];
 }
 
 export const SYNC_WARNING = "This folder is in OneDrive, so the case and its evidence are uploaded.";
@@ -51,6 +55,7 @@ export interface Filter {
   oldest_first?: boolean;
   /* Only these events. */
   ids?: number[];
+  marked?: boolean;
 }
 
 /* Only the name and folder of each recent case are remembered, on this PC. */

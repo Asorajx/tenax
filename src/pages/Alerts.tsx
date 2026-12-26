@@ -214,7 +214,7 @@ export default function Alerts({ tool, openCase, onOpenCase, onShowCases, onShow
                     </dd>
                   </dl>
                   <Decision alert={alert} busy={busy} change={change} />
-                  {opened.includes(alert.key) && <EventList key={alert.events.join()} folder={openCase.folder} filter={{ ids: alert.events }} />}
+                  {opened.includes(alert.key) && <EventList key={alert.events.join()} openCase={openCase} onOpenCase={onOpenCase} filter={{ ids: alert.events }} />}
                 </details>
               </li>
             ))}

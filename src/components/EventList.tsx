@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { when, type Filter } from "../app/cases";
+import { when, type CaseView, type Filter } from "../app/cases";
 
 /* =========================
    Event List
@@ -28,7 +28,8 @@ interface Page {
 }
 
 interface EventListProps {
-  folder: string;
+  openCase: CaseView;
+  onOpenCase: (next: CaseView) => void;
   filter: Filter;
   utc?: boolean;
   /* Whether to say how many match, and which file each one came from. */
@@ -38,6 +39,50 @@ interface EventListProps {
 interface Detail {
   fields: { name: string; value: string }[];
   hidden: boolean;
+}
+
+/* Marks an event for the report, with a note. */
+function EventMark({ openCase, onOpenCase, id }: { openCase: CaseView; onOpenCase: (next: CaseView) => void; id: number }) {
+  const mark = openCase.marks.find((item) => item.event === id);
+  const [note, setNote] = useState(mark?.note ?? "");
+  const [error, setError] = useState("");
+
+  function save(next: string | null) {
+    setError("");
+    invoke<CaseView>("mark_event", { folder: openCase.folder, id, note: next }).then(onOpenCase, (reason) => setError(String(reason)));
+  }
+
+  return (
+    <form
+      className="case-decision"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save(note);
+      }}
+    >
+      <input type="text" value={note} placeholder="Note (optional)" aria-label="Note" maxLength={2000} onChange={(event) => setNote(event.target.value)} />
+      <button type="submit" className="button button-small" disabled={!!mark && note.trim() === mark.note}>
+        {mark ? "Save note" : "Mark"}
+      </button>
+      {mark && (
+        <button
+          type="button"
+          className="button button-small"
+          onClick={() => {
+            setNote("");
+            save(null);
+          }}
+        >
+          Unmark
+        </button>
+      )}
+      {error && (
+        <span className="notice" data-tone="error" role="alert">
+          {error}
+        </span>
+      )}
+    </form>
+  );
 }
 
 /* The fields of one event, read only when it is opened. */
@@ -73,7 +118,8 @@ function EventFields({ folder, id }: { folder: string; id: number }) {
 }
 
 /* The events that match a filter, a page at a time. Give it a new key to change the filter. */
-export default function EventList({ folder, filter, utc = false, counted = false }: EventListProps) {
+export default function EventList({ openCase, onOpenCase, filter, utc = false, counted = false }: EventListProps) {
+  const { folder } = openCase;
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [wanted, setWanted] = useState(PAGE);
@@ -118,13 +164,19 @@ export default function EventList({ folder, filter, utc = false, counted = false
                 <span className="connections-sub">
                   {when(row.time / 1000, utc)} · Event {row.code}
                   {counted ? ` · ${row.source}` : ""}
+                  {openCase.marks.some((item) => item.event === row.id) ? " · Marked" : ""}
                   {LEVELS[row.level] ? ` · ${LEVELS[row.level]}` : ""}
                 </span>
               </summary>
               <p className="connections-sub">
                 {row.provider} · {row.computer}
               </p>
-              {opened.includes(row.id) && <EventFields folder={folder} id={row.id} />}
+              {opened.includes(row.id) && (
+                <>
+                  <EventFields folder={folder} id={row.id} />
+                  <EventMark openCase={openCase} onOpenCase={onOpenCase} id={row.id} />
+                </>
+              )}
             </details>
           </li>
         ))}

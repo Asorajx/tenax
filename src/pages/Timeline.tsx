@@ -46,11 +46,12 @@ function toFilter(form: typeof EMPTY, utc: boolean): Filter {
 interface TimelineProps {
   tool: Tool;
   openCase: CaseView | null;
+  onOpenCase: (next: CaseView) => void;
   onShowCases: () => void;
   onShowEvidence: () => void;
 }
 
-export default function Timeline({ tool, openCase, onShowCases, onShowEvidence }: TimelineProps) {
+export default function Timeline({ tool, openCase, onOpenCase, onShowCases, onShowEvidence }: TimelineProps) {
   const [form, setForm] = useState(EMPTY);
   const [filter, setFilter] = useState<Filter>(() => toFilter(EMPTY, false));
   const [utc, setUtc] = useState(false);
@@ -165,8 +166,8 @@ export default function Timeline({ tool, openCase, onShowCases, onShowEvidence }
         </div>
       </form>
 
-      {/* A change to the filter or to the case starts the list again from the top. */}
-      <EventList key={`${openCase.history[0]?.hash}-${JSON.stringify(filter)}`} folder={openCase.folder} filter={filter} utc={utc} counted />
+      {/* A change to the filter or to the logs starts the list again from the top. */}
+      <EventList key={JSON.stringify([logs.map((item) => [item.id, item.events]), filter])} openCase={openCase} onOpenCase={onOpenCase} filter={filter} utc={utc} counted />
     </ToolPage>
   );
 }

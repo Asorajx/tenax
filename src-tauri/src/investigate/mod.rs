@@ -5,6 +5,7 @@
 // detect.rs    the detection rules
 // event.rs     reads the XML of one event and hides likely passwords
 // log.rs       exports and reads Windows event logs
+// report.rs    writes the report
 // this file    the commands, the Windows pickers and the Recycle Bin
 
 mod case;
@@ -12,6 +13,7 @@ mod detect;
 mod event;
 #[cfg(windows)]
 mod log;
+mod report;
 
 use std::path::{Path, PathBuf};
 
@@ -364,6 +366,49 @@ pub async fn set_thresholds(
     .await
 }
 
+#[cfg(windows)]
+#[tauri::command]
+pub async fn write_case(
+    folder: String,
+    notes: String,
+    conclusion: String,
+) -> Result<CaseView, String> {
+    changed(folder, move |folder| {
+        case::write_texts(folder, &notes, &conclusion)
+    })
+    .await
+}
+
+// Marks an event for the report, or unmarks it when no note is given.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn mark_event(folder: String, id: i64, note: Option<String>) -> Result<CaseView, String> {
+    changed(folder, move |folder| {
+        case::mark(folder, id, note.as_deref())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct SavedReport {
+    pub view: CaseView,
+    pub path: String,
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn save_report(folder: String) -> Result<SavedReport, String> {
+    work(move || {
+        let folder = local(&folder)?;
+        let path = case::save_report(&folder)?;
+        Ok(SavedReport {
+            view: view(&folder)?,
+            path: path.display().to_string(),
+        })
+    })
+    .await
+}
+
 // The fields of one event. Likely passwords stay hidden unless the user asks to see them.
 #[cfg(windows)]
 #[tauri::command]
@@ -472,6 +517,18 @@ mod unsupported {
     }
     #[tauri::command]
     pub async fn set_thresholds() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn write_case() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn mark_event() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn save_report() -> Result<(), String> {
         Err(MESSAGE.to_string())
     }
 }
