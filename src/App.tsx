@@ -8,6 +8,7 @@ import FloatingShell from "./components/floating/FloatingShell";
 import Connections from "./pages/Connections";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
+import EncryptFiles from "./pages/EncryptFiles";
 import IntegrityWatch from "./pages/IntegrityWatch";
 import MessageChecker from "./pages/MessageChecker";
 import MyNetwork from "./pages/MyNetwork";
@@ -223,6 +224,7 @@ export default function App() {
     if (tool?.id === "password-check") return <PasswordCheck tool={tool} active={id === page} />;
     if (tool?.id === "password-generator") return <PasswordGenerator tool={tool} active={id === page} />;
     if (tool?.id === "startup-items") return <StartupItems tool={tool} />;
+    if (tool?.id === "encrypt-files") return <EncryptFiles tool={tool} active={id === page} />;
     if (tool?.id === "integrity-watch") return <IntegrityWatch tool={tool} />;
     if (tool?.id === "permissions") return <Permissions tool={tool} />;
     if (tool?.id === "windows-security") return <WindowsSecurity tool={tool} focus={focusFinding} onFocused={clearFocusFinding} />;

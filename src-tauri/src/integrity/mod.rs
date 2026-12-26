@@ -5,7 +5,7 @@
 // scan.rs      reads a folder and compares two lists, with no interface code
 // this file    opens the Windows pickers and words the result
 
-mod scan;
+pub(crate) mod scan;
 
 use std::path::{Path, PathBuf};
 
@@ -181,7 +181,9 @@ pub async fn save_snapshot(
     let owner = owner(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let folder = scan::folder(&folder)?;
-        let Some(to) = scan::choose_save(owner)? else {
+        let Some(to) =
+            crate::file_check::windows::save_as(owner, "fingerprints.json", Some("json"), true)?
+        else {
             return Ok(None);
         };
         save(&folder, &to).map(Some)

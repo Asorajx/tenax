@@ -51,14 +51,14 @@ pub fn folder(text: &str) -> Result<PathBuf, String> {
 
 // Files kept only online would be downloaded just by opening them, so they are left alone.
 #[cfg(windows)]
-fn online_only(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn online_only(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     // The offline, recall-on-open and recall-on-read attributes.
     metadata.file_attributes() & (0x1000 | 0x0004_0000 | 0x0040_0000) != 0
 }
 
 #[cfg(not(windows))]
-fn online_only(_: &std::fs::Metadata) -> bool {
+pub(crate) fn online_only(_: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -200,51 +200,4 @@ pub fn compare(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
             kind,
         })
         .collect()
-}
-
-// The Windows "Save as" picker. It asks before replacing a file, and returns nothing if closed.
-#[cfg(windows)]
-pub fn choose_save(owner: isize) -> Result<Option<PathBuf>, String> {
-    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoTaskMemFree, CoUninitialize,
-    };
-    use windows::Win32::UI::Shell::{
-        FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_OVERWRITEPROMPT,
-        FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
-    };
-    use windows::core::{HRESULT, w};
-
-    // COM is started and stopped on this thread, and the returned text is freed.
-    unsafe {
-        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
-        let chosen = (|| {
-            let dialog: IFileSaveDialog =
-                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetOptions(
-                dialog.GetOptions()?
-                    | FOS_OVERWRITEPROMPT
-                    | FOS_FORCEFILESYSTEM
-                    | FOS_NOCHANGEDIR
-                    | FOS_DONTADDTORECENT,
-            )?;
-            dialog.SetFileName(w!("fingerprints.json"))?;
-            dialog.SetDefaultExtension(w!("json"))?;
-            if let Err(error) = dialog.Show(Some(HWND(owner as *mut _))) {
-                if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
-                    return Ok(None);
-                }
-                return Err(error);
-            }
-            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-            let path = name.to_string().ok().map(PathBuf::from);
-            CoTaskMemFree(Some(name.0 as *const _));
-            windows::core::Result::Ok(path)
-        })();
-        if started {
-            CoUninitialize();
-        }
-        chosen.map_err(|_| "Tenax could not open the file picker.".to_string())
-    }
 }

@@ -51,6 +51,11 @@
   grid-column: 1 / -1;
 }
 
+.encrypt-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .connections-count,
 .connections-sub {
   margin: 0;

@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
     FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_NODEREFERENCELINKS,
     FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, PCWSTR, w};
+use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 
 use super::{Inside, card, hidden_secrets};
 use crate::finding::{Finding, Status, Step, detail};
@@ -306,6 +306,52 @@ pub fn origin_card(path: &Path, inside: &mut Inside) -> Finding {
             started,
         ),
     )
+}
+
+// The Windows "Save as" picker. It returns nothing if closed. With `replace`, Windows asks before
+// an existing file is chosen. Without it, the caller refuses existing files itself.
+pub fn save_as(
+    owner: isize,
+    name: &str,
+    extension: Option<&str>,
+    replace: bool,
+) -> Result<Option<PathBuf>, String> {
+    use windows::Win32::UI::Shell::{FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog};
+
+    // COM is started and stopped on this thread, and the returned text is freed.
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let chosen = (|| {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            let mut options =
+                dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
+            if replace {
+                options |= FOS_OVERWRITEPROMPT;
+            } else {
+                options &= !FOS_OVERWRITEPROMPT;
+            }
+            dialog.SetOptions(options)?;
+            dialog.SetFileName(&HSTRING::from(name))?;
+            if let Some(extension) = extension {
+                dialog.SetDefaultExtension(&HSTRING::from(extension))?;
+            }
+            if let Err(error) = dialog.Show(Some(HWND(owner as *mut _))) {
+                if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = name.to_string().ok().map(PathBuf::from);
+            CoTaskMemFree(Some(name.0 as *const _));
+            windows::core::Result::Ok(path)
+        })();
+        if started {
+            CoUninitialize();
+        }
+        chosen.map_err(|_| "Tenax could not open the file picker.".to_string())
+    }
 }
 
 // The Windows file picker. It returns nothing if the user closes it. A shortcut is returned as

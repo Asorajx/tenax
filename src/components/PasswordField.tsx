@@ -8,12 +8,14 @@ import { MAX_LENGTH } from "../app/passwordAnalysis";
 interface PasswordFieldProps {
   value: string;
   onChange: (value: string) => void;
+  /* Names the box. The password tools use the default. */
+  label?: string;
   /* Buttons shown after the field, such as Check. */
   children?: ReactNode;
 }
 
 /* A password box with a show button and a Clear button, shared by the password tools. */
-export default function PasswordField({ value, onChange, children }: PasswordFieldProps) {
+export default function PasswordField({ value, onChange, label, children }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
 
   /* An emptied box goes back to hiding what is typed. */
@@ -28,8 +30,8 @@ export default function PasswordField({ value, onChange, children }: PasswordFie
         type={visible ? "text" : "password"}
         value={value}
         maxLength={MAX_LENGTH}
-        placeholder="Type or paste a password"
-        aria-label="Password to check"
+        placeholder={label ?? "Type or paste a password"}
+        aria-label={label ?? "Password to check"}
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}

@@ -3,6 +3,7 @@ mod connections;
 mod dns_lookup;
 mod email_headers;
 mod email_scam;
+mod encrypt;
 mod file_check;
 mod finding;
 #[cfg(windows)]
@@ -66,6 +67,9 @@ pub fn run() {
             startup_items::check_startup,
             integrity::save_snapshot,
             integrity::compare_snapshot,
+            encrypt::pick_file,
+            encrypt::encrypt_file,
+            encrypt::decrypt_file,
             secret_clipboard::copy_secret,
             url_check::check_url,
             connections::check_connections,
