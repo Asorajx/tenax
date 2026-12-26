@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  Calculator,
   FileBadge,
   FileSearch,
   Globe,
@@ -148,6 +149,15 @@ export const TOOL_GROUPS: ToolGroup[] = [
         privacy: "Sends ordinary web requests to the site you enter: its home page over http and https, and the https page once more naming a made-up website. Redirects are followed and checked. A specific page is sent only after you confirm it. The site sees this PC's internet address and that Tenax asked. No cookies or sign-in are sent, cookies are not kept and their values are not shown, and nothing the page refers to is loaded. Windows may also contact certificate authorities.",
         limits: "Reads the settings of one page without signing in. It does not test for weaknesses, run scripts or follow links, and settings can differ between pages. A site may answer Tenax differently from a browser. Only public websites on ports 80 and 443 can be checked, and a system proxy is not used.",
         network: "required",
+        ready: true,
+      },
+      {
+        id: "subnet-calc",
+        label: "Subnet Calculator",
+        icon: Calculator,
+        summary: "Work out network ranges, split them and plan subnets.",
+        privacy: "Runs entirely on this device. It only does arithmetic on what you type, and does not look at your network or save anything.",
+        limits: "Works out ranges from what is typed, and cannot tell what a real network uses or contains. The split picture holds up to 64 blocks, and IPv6 is split no further than /64. The planner works with IPv4 only.",
         ready: true,
       },
     ],

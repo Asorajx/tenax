@@ -10,6 +10,7 @@ mod ip_info;
 mod message_check;
 mod network;
 mod qr_scam;
+mod subnet;
 mod tls_check;
 mod url_check;
 mod web_check;
@@ -54,6 +55,10 @@ pub fn run() {
             network::set_network_access,
             qr_scam::check_qr,
             url_check::check_url,
+            subnet::subnet_halves,
+            subnet::subnet_info,
+            subnet::subnet_plan,
+            subnet::subnet_relation,
             web_check::cancel_web_check,
             web_check::check_website,
             web_check::preview_page,

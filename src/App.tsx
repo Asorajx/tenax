@@ -10,6 +10,7 @@ import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
 import MessageChecker from "./pages/MessageChecker";
 import FileChecker from "./pages/FileChecker";
+import SubnetCalculator from "./pages/SubnetCalculator";
 import TlsCertificate from "./pages/TlsCertificate";
 import HomeMinimal from "./pages/HomeMinimal";
 import PasswordStrength from "./pages/PasswordStrength";
@@ -180,6 +181,7 @@ export default function App() {
         />
       );
     }
+    if (tool?.id === "subnet-calc") return <SubnetCalculator tool={tool} />;
     if (tool?.id === "web-check") {
       return <WebsiteSecurity tool={tool} onSend={sendTo} />;
     }
