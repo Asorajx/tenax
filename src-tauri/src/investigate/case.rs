@@ -15,11 +15,16 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::detect::{self, Alert, Found, RULES, Singles};
 use super::event;
 
 // Marks a database as a Tenax case ("TNXC"), and the version of its tables.
 const APPLICATION_ID: i32 = 0x544E_5843;
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
+
+// Rows the rules start with: how many failed sign-ins, within how many minutes.
+const FAILURES: u32 = 10;
+const MINUTES: u32 = 5;
 
 // The most events a case holds.
 const MOST_EVENTS: usize = 500_000;
@@ -68,6 +73,13 @@ CREATE TABLE events (
 );
 CREATE INDEX events_order ON events (evidence, time, record);
 CREATE INDEX events_code ON events (code);
+";
+
+// What version 3 added: the user's own choices about alerts.
+const UPGRADE_3: &str = "
+CREATE TABLE decisions (key TEXT PRIMARY KEY, status TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE TABLE indicators (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, value TEXT NOT NULL);
+CREATE TABLE settings (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 ";
 
 // Where the evidence came from, noted when it is added.
@@ -136,6 +148,31 @@ pub struct Filter {
     // Matches anywhere in the summary or in what was recorded.
     pub text: String,
     pub oldest_first: bool,
+    // Only these events, such as the ones behind an alert.
+    pub ids: Vec<i64>,
+}
+
+#[derive(Serialize)]
+pub struct Indicator {
+    pub id: i64,
+    pub kind: String,
+    pub value: String,
+}
+
+// A rule that had nothing to read.
+#[derive(Serialize)]
+pub struct Missed {
+    pub title: &'static str,
+    pub log: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct Alerts {
+    pub alerts: Vec<Alert>,
+    pub missed: Vec<Missed>,
+    pub indicators: Vec<Indicator>,
+    pub failures: u32,
+    pub minutes: u32,
 }
 
 #[derive(Serialize)]
@@ -273,6 +310,7 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf, String> {
         change(&mut connection, |transaction| {
             transaction.execute_batch(SCHEMA)?;
             transaction.execute_batch(UPGRADE_2)?;
+            transaction.execute_batch(UPGRADE_3)?;
             transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
             transaction.pragma_update(None, "user_version", VERSION)?;
             transaction.execute(
@@ -317,9 +355,12 @@ fn connect(folder: &Path) -> Result<Connection, String> {
     if version > VERSION {
         return Err("That case was made by a newer version of Tenax.".to_string());
     }
-    if version < 2 {
+    if version < VERSION {
         change(&mut connection, |transaction| {
-            transaction.execute_batch(UPGRADE_2)?;
+            if version < 2 {
+                transaction.execute_batch(UPGRADE_2)?;
+            }
+            transaction.execute_batch(UPGRADE_3)?;
             transaction.pragma_update(None, "user_version", VERSION)
         })?;
     }
@@ -687,9 +728,13 @@ fn conditions(filter: &Filter) -> (String, Vec<Value>) {
     let mut values: Vec<Value> = Vec::new();
     // Every "?" in a condition stands for the value given with it.
     let mut add = |condition: &str, value: Value| {
+        sql.push_str(" AND ");
+        if !condition.contains('?') {
+            sql.push_str(condition);
+            return;
+        }
         values.push(value);
         let place = format!("?{}", values.len());
-        sql.push_str(" AND ");
         sql.push_str(&condition.replace('?', &place));
     };
     if let Some(from) = filter.from {
@@ -697,6 +742,11 @@ fn conditions(filter: &Filter) -> (String, Vec<Value>) {
     }
     if let Some(to) = filter.to {
         add("events.time <= ?", to.into());
+    }
+    if !filter.ids.is_empty() {
+        // Numbers from the database itself, so they can be written into the question.
+        let ids: Vec<String> = filter.ids.iter().map(i64::to_string).collect();
+        add(&format!("events.id IN ({})", ids.join(",")), Value::Null);
     }
     if let Some(evidence) = filter.evidence {
         add("events.evidence = ?", evidence.into());
@@ -775,6 +825,291 @@ pub fn search(folder: &Path, filter: &Filter, offset: usize) -> Result<Page, Str
     Ok(Page {
         rows,
         total: total as usize,
+    })
+}
+
+// The events with the given numbers, in time order, with their fields.
+fn each_event(
+    connection: &Connection,
+    condition: &str,
+    each: &mut dyn FnMut(Found),
+) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, raw FROM events WHERE {condition} ORDER BY time, record"
+    ))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(1)?;
+        if let Some(event) = event::parse(&raw) {
+            each(Found {
+                id: row.get(0)?,
+                event,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn setting(connection: &Connection, name: &str, start: u32) -> rusqlite::Result<u32> {
+    let saved = connection
+        .query_row(
+            "SELECT value FROM settings WHERE name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(saved.unwrap_or(start))
+}
+
+fn indicators(connection: &Connection) -> rusqlite::Result<Vec<Indicator>> {
+    let mut statement = connection.prepare("SELECT id, kind, value FROM indicators ORDER BY id")?;
+    statement
+        .query_map([], |row| {
+            Ok(Indicator {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                value: row.get(2)?,
+            })
+        })?
+        .collect()
+}
+
+// Which rules had a log to read.
+fn missed(connection: &Connection) -> rusqlite::Result<Vec<Missed>> {
+    let mut statement = connection.prepare("SELECT DISTINCT channel FROM events")?;
+    let channels = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let has = |channel: &str| channels.iter().any(|found| found == channel);
+    Ok(RULES
+        .iter()
+        .filter(|rule| {
+            !match rule.log {
+                "Security" => has("Security"),
+                "Microsoft Defender" => has("Microsoft-Windows-Windows Defender/Operational"),
+                "PowerShell" => has("Microsoft-Windows-PowerShell/Operational"),
+                // Half covered is still reported, since the other half was not looked at.
+                "System or Security" => has("System") && has("Security"),
+                _ => !channels.is_empty(),
+            }
+        })
+        .map(|rule| Missed {
+            title: rule.title,
+            log: rule.log,
+        })
+        .collect())
+}
+
+// Runs every rule over the case. Alerts are worked out each time, so they always match the
+// evidence; only the user's decisions are kept.
+pub fn alerts(folder: &Path) -> Result<Alerts, String> {
+    let connection = connect(folder)?;
+    let failures = setting(&connection, "failures", FAILURES).map_err(database)?;
+    let minutes = setting(&connection, "minutes", MINUTES).map_err(database)?;
+
+    let codes: Vec<String> = detect::CODES.iter().map(u32::to_string).collect();
+    let mut singles = Singles::default();
+    let mut failed = Vec::new();
+    let wanted = format!("code IN ({})", codes.join(","));
+    each_event(&connection, &wanted, &mut |found| {
+        singles.see(found.id, &found.event);
+        if found.event.code == 4625 {
+            failed.push(found);
+        }
+    })
+    .map_err(database)?;
+    // Scripts are read one at a time, as they can be long and there can be many.
+    let scripts = format!("code = {}", detect::SCRIPT);
+    each_event(&connection, &scripts, &mut |found| {
+        singles.see(found.id, &found.event);
+    })
+    .map_err(database)?;
+
+    let mut alerts: Vec<Alert> = singles.alerts().collect();
+    for (account, burst) in detect::bursts(&failed, failures as usize, i64::from(minutes)) {
+        // Only the sign-ins just after the failures are read.
+        let soon = format!(
+            "code = {} AND time BETWEEN {} AND {}",
+            detect::SIGNED_IN,
+            burst.last,
+            burst.last + detect::AFTER_MINUTES * 60_000
+        );
+        let mut successes = Vec::new();
+        each_event(&connection, &soon, &mut |found| successes.push(found)).map_err(database)?;
+        alerts.extend(detect::followed_by(&account, &burst, &successes));
+        alerts.push(burst);
+    }
+
+    let indicators = indicators(&connection).map_err(database)?;
+    for indicator in &indicators {
+        let filter = Filter {
+            text: indicator.value.clone(),
+            ..Filter::default()
+        };
+        let (matching, values) = conditions(&filter);
+        let (count, first, last): (i64, Option<i64>, Option<i64>) = connection
+            .query_row(
+                &format!("SELECT COUNT(*), MIN(time), MAX(time) FROM events WHERE {matching}"),
+                params_from_iter(&values),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(database)?;
+        let (Some(first), Some(last)) = (first, last) else {
+            continue;
+        };
+        let mut statement = connection
+            .prepare(&format!(
+                "SELECT id FROM events WHERE {matching} ORDER BY time DESC LIMIT {}",
+                detect::LISTED
+            ))
+            .map_err(database)?;
+        let events = statement
+            .query_map(params_from_iter(&values), |row| row.get(0))
+            .and_then(Iterator::collect)
+            .map_err(database)?;
+        let mut found = detect::alert(
+            "indicator",
+            &format!("{}|{}", indicator.kind, indicator.value),
+            format!("{}: {}", indicator.kind, indicator.value),
+        );
+        (found.count, found.first, found.last, found.events) =
+            (count as usize, first, last, events);
+        alerts.push(found);
+    }
+
+    for alert in &mut alerts {
+        let decided = connection
+            .query_row(
+                "SELECT status, reason FROM decisions WHERE key = ?1",
+                [&alert.key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(database)?;
+        if let Some((status, reason)) = decided {
+            (alert.status, alert.reason) = (status, reason);
+        }
+    }
+    // What the user has set aside goes last; then the most severe, then the latest.
+    let rank = |alert: &Alert| {
+        let severity = match alert.severity {
+            "High" => 0,
+            "Medium" => 1,
+            _ => 2,
+        };
+        (alert.status == "expected", severity, -alert.last)
+    };
+    alerts.sort_by_key(rank);
+    Ok(Alerts {
+        alerts,
+        missed: missed(&connection).map_err(database)?,
+        indicators,
+        failures,
+        minutes,
+    })
+}
+
+// Records what the user made of an alert.
+pub fn decide(
+    folder: &Path,
+    key: &str,
+    about: &str,
+    status: &str,
+    reason: &str,
+) -> Result<(), String> {
+    let label = match status {
+        "open" => "Open",
+        "relevant" => "Relevant",
+        "expected" => "Expected",
+        "unsure" => "Unsure",
+        _ => return Err("That is not one of the choices.".to_string()),
+    };
+    let reason = reason.trim();
+    change(&mut connect(folder)?, |transaction| {
+        transaction.execute(
+            "INSERT OR REPLACE INTO decisions (key, status, reason) VALUES (?1, ?2, ?3)",
+            params![key, status, reason],
+        )?;
+        let note = if reason.is_empty() {
+            String::new()
+        } else {
+            format!(" · {reason}")
+        };
+        record(
+            transaction,
+            "Alert decision",
+            &format!("{about} · {label}{note}"),
+        )
+    })
+}
+
+pub fn add_indicator(folder: &Path, kind: &str, value: &str) -> Result<(), String> {
+    let kinds = [
+        "Address",
+        "Domain",
+        "File fingerprint",
+        "Account",
+        "File name",
+    ];
+    let value = value.trim();
+    if !kinds.contains(&kind) {
+        return Err("That is not one of the choices.".to_string());
+    }
+    // Something very short would match almost every event.
+    if value.chars().count() < 3 || value.chars().count() > 300 {
+        return Err("Enter between 3 and 300 characters.".to_string());
+    }
+    let mut connection = connect(folder)?;
+    let held = indicators(&connection).map_err(database)?;
+    if held
+        .iter()
+        .any(|item| item.kind == kind && item.value == value)
+    {
+        return Err("That indicator is already there.".to_string());
+    }
+    if held.len() >= 100 {
+        return Err("A case takes up to 100 indicators.".to_string());
+    }
+    change(&mut connection, |transaction| {
+        transaction.execute(
+            "INSERT INTO indicators (kind, value) VALUES (?1, ?2)",
+            params![kind, value],
+        )?;
+        record(transaction, "Indicator added", &format!("{kind}: {value}"))
+    })
+}
+
+pub fn remove_indicator(folder: &Path, id: i64) -> Result<(), String> {
+    change(&mut connect(folder)?, |transaction| {
+        let (kind, value): (String, String) = transaction.query_row(
+            "DELETE FROM indicators WHERE id = ?1 RETURNING kind, value",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        record(
+            transaction,
+            "Indicator removed",
+            &format!("{kind}: {value}"),
+        )
+    })
+}
+
+pub fn set_thresholds(folder: &Path, failures: u32, minutes: u32) -> Result<(), String> {
+    if !(2..=1000).contains(&failures) || !(1..=1440).contains(&minutes) {
+        return Err("Use 2 to 1000 failures within 1 to 1440 minutes.".to_string());
+    }
+    change(&mut connect(folder)?, |transaction| {
+        for (name, value) in [("failures", failures), ("minutes", minutes)] {
+            transaction.execute(
+                "INSERT OR REPLACE INTO settings (name, value) VALUES (?1, ?2)",
+                params![name, value],
+            )?;
+        }
+        record(
+            transaction,
+            "Threshold changed",
+            &format!("{failures} failed sign-ins within {minutes} minutes"),
+        )
     })
 }
 
@@ -1218,6 +1553,60 @@ mod tests {
     }
 
     #[test]
+    fn rules_run_over_the_case_and_decisions_stay() {
+        let root = scratch("alerts");
+        let case = create(&root, "Alerts").unwrap();
+        let sample = super::super::event::tests::sample;
+        let user = "<Data Name='TargetUserName'>sam</Data>";
+        let mut events: Vec<String> = (0..3)
+            .map(|second| sample(4625, &format!("2026-01-01T00:00:0{second}Z"), user))
+            .collect();
+        events.push(sample(4624, "2026-01-01T00:01:00Z", user));
+        let id = log_of(&case, "a.evtx", &events);
+
+        let rules = |found: &Alerts| found.alerts.iter().map(|a| a.rule).collect::<Vec<_>>();
+        let first = alerts(&case).unwrap();
+        // Ten failures are needed to start with, and only Security rules can run.
+        assert!(rules(&first).is_empty());
+        assert!(first.missed.iter().any(|missed| missed.log == "PowerShell"));
+        assert!(!first.missed.iter().any(|missed| missed.log == "Security"));
+
+        set_thresholds(&case, 3, 1).unwrap();
+        assert!(set_thresholds(&case, 1, 1).is_err());
+        add_indicator(&case, "Account", " sam ").unwrap();
+        assert!(add_indicator(&case, "Account", "sam").is_err());
+        assert!(add_indicator(&case, "Account", "a").is_err());
+        let found = alerts(&case).unwrap();
+        assert_eq!(
+            rules(&found),
+            ["sign-in-after-failures", "indicator", "failed-sign-ins"]
+        );
+        assert_eq!(found.alerts[1].count, 4);
+        let listed = Filter {
+            ids: found.alerts[2].events.clone(),
+            ..Filter::default()
+        };
+        assert_eq!(search(&case, &listed, 0).unwrap().total, 3);
+
+        let key = found.alerts[0].key.clone();
+        decide(&case, &key, "Sign-in", "expected", "it was me").unwrap();
+        assert!(decide(&case, &key, "Sign-in", "bad", "").is_err());
+        let after = alerts(&case).unwrap();
+        assert_eq!(after.alerts.last().unwrap().status, "expected");
+        assert_eq!(after.alerts.last().unwrap().reason, "it was me");
+        remove_indicator(&case, after.indicators[0].id).unwrap();
+        assert_eq!(rules(&alerts(&case).unwrap()).len(), 2);
+        assert!(verify(&case).unwrap().history_intact);
+
+        remove(&case, id, |path| {
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(alerts(&case).unwrap().alerts.is_empty());
+        clear(&root, &case);
+    }
+
+    #[test]
     fn a_case_from_the_first_version_is_upgraded() {
         let root = scratch("upgrade");
         let case = root.clone();
@@ -1234,6 +1623,7 @@ mod tests {
         drop(connection);
         assert_eq!(load(&case).unwrap().name, "Old");
         assert_eq!(load(&case).unwrap().evidence.len(), 0);
+        assert!(alerts(&case).unwrap().indicators.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

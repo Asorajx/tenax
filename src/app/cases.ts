@@ -49,6 +49,8 @@ export interface Filter {
   user?: string;
   address?: string;
   oldest_first?: boolean;
+  /* Only these events. */
+  ids?: number[];
 }
 
 /* Only the name and folder of each recent case are remembered, on this PC. */

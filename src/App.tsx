@@ -6,6 +6,7 @@ import { ALL_TOOLS } from "./app/tools";
 import type { CaseView } from "./app/cases";
 import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
+import Alerts from "./pages/Alerts";
 import Cases from "./pages/Cases";
 import Connections from "./pages/Connections";
 import DnsLookup from "./pages/DnsLookup";
@@ -205,6 +206,18 @@ export default function App() {
       /* The key gives each case its own search. */
       return (
         <Timeline key={openCase?.folder ?? ""} tool={tool} openCase={openCase} onShowCases={() => setPage("cases")} onShowEvidence={() => setPage("evidence")} />
+      );
+    }
+    if (tool?.id === "alerts") {
+      return (
+        <Alerts
+          key={openCase?.folder ?? ""}
+          tool={tool}
+          openCase={openCase}
+          onOpenCase={setOpenCase}
+          onShowCases={() => setPage("cases")}
+          onShowEvidence={() => setPage("evidence")}
+        />
       );
     }
     if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;

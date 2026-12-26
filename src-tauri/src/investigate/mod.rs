@@ -2,18 +2,20 @@
 // what was done. Everything stays in the case folder the user chose, and nothing is sent.
 //
 // case.rs      the case folder and its database, with no interface code
+// detect.rs    the detection rules
 // event.rs     reads the XML of one event and hides likely passwords
 // log.rs       exports and reads Windows event logs
 // this file    the commands, the Windows pickers and the Recycle Bin
 
 mod case;
+mod detect;
 mod event;
 #[cfg(windows)]
 mod log;
 
 use std::path::{Path, PathBuf};
 
-use case::{Case, Filter, Origin, Page, Verification};
+use case::{Alerts, Case, Filter, Origin, Page, Verification};
 use serde::Serialize;
 
 use crate::finding::{Status, Verdict, count_of};
@@ -287,6 +289,81 @@ pub async fn search_events(folder: String, filter: Filter, offset: usize) -> Res
     .await
 }
 
+// What the rules make of the case.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn find_alerts(folder: String) -> Result<Alerts, String> {
+    work(move || {
+        let mut found = case::alerts(&local(&folder)?)?;
+        for alert in &mut found.alerts {
+            alert.summary = event::hide(&alert.summary);
+        }
+        Ok(found)
+    })
+    .await
+}
+
+// Each of these changes the case, and returns it so the history shown is current.
+#[cfg(windows)]
+async fn changed(
+    folder: String,
+    job: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<CaseView, String> {
+    work(move || {
+        let folder = local(&folder)?;
+        job(&folder)?;
+        view(&folder)
+    })
+    .await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn decide_alert(
+    folder: String,
+    key: String,
+    about: String,
+    status: String,
+    reason: String,
+) -> Result<CaseView, String> {
+    changed(folder, move |folder| {
+        case::decide(folder, &key, &about, &status, &reason)
+    })
+    .await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn add_indicator(
+    folder: String,
+    kind: String,
+    value: String,
+) -> Result<CaseView, String> {
+    changed(folder, move |folder| {
+        case::add_indicator(folder, &kind, &value)
+    })
+    .await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn remove_indicator(folder: String, id: i64) -> Result<CaseView, String> {
+    changed(folder, move |folder| case::remove_indicator(folder, id)).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn set_thresholds(
+    folder: String,
+    failures: u32,
+    minutes: u32,
+) -> Result<CaseView, String> {
+    changed(folder, move |folder| {
+        case::set_thresholds(folder, failures, minutes)
+    })
+    .await
+}
+
 // The fields of one event. Likely passwords stay hidden unless the user asks to see them.
 #[cfg(windows)]
 #[tauri::command]
@@ -375,6 +452,26 @@ mod unsupported {
     }
     #[tauri::command]
     pub async fn show_event() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn find_alerts() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn decide_alert() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn add_indicator() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn remove_indicator() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn set_thresholds() -> Result<(), String> {
         Err(MESSAGE.to_string())
     }
 }
