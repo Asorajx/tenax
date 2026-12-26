@@ -7,6 +7,7 @@ mod file_check;
 mod finding;
 #[cfg(windows)]
 mod form_history;
+mod integrity;
 mod ip_info;
 mod message_check;
 mod my_network;
@@ -63,6 +64,8 @@ pub fn run() {
             permissions::check_permissions,
             permissions::choose_folder,
             startup_items::check_startup,
+            integrity::save_snapshot,
+            integrity::compare_snapshot,
             secret_clipboard::copy_secret,
             url_check::check_url,
             connections::check_connections,

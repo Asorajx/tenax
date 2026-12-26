@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { compareSha256 } from "../app/hashCompare";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
 import type { Breakdown } from "../components/AddressBreakdown";
@@ -229,6 +230,10 @@ export default function FileChecker({ tool, handoff, onHandoffUsed, onSendFile, 
                 <code>{report.sha256}</code>
                 <CopyButton key={report.sha256} text={report.sha256} ariaLabel="Copy SHA-256" />
               </dd>
+              <dt>Compare</dt>
+              <dd>
+                <HashCompare key={report.sha256} sha256={report.sha256} />
+              </dd>
             </dl>
             {report.opens && (
               <div className="message-places">
@@ -286,5 +291,31 @@ export default function FileChecker({ tool, handoff, onHandoffUsed, onSendFile, 
         )}
       </div>
     </ToolPage>
+  );
+}
+
+/* =========================
+   Fingerprint Compare
+   ========================= */
+
+const MATCHES = { empty: "", match: "Matches", differ: "Does not match", other: "Not a SHA-256" };
+
+function HashCompare({ sha256 }: { sha256: string }) {
+  const [expected, setExpected] = useState("");
+  const result = compareSha256(expected, sha256);
+  return (
+    <span className="hash-compare">
+      <input
+        type="text"
+        value={expected}
+        placeholder="Expected SHA-256"
+        aria-label="Expected SHA-256"
+        spellCheck={false}
+        onChange={(event) => setExpected(event.target.value)}
+      />
+      <strong role="status" data-match={result}>
+        {MATCHES[result]}
+      </strong>
+    </span>
   );
 }

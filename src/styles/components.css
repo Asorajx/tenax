@@ -1820,3 +1820,30 @@ input[type="checkbox"] {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
 }
+
+.hash-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hash-compare input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.hash-compare [data-match="match"] {
+  color: var(--status-ok);
+}
+
+.hash-compare [data-match="differ"] {
+  color: var(--status-risk);
+}

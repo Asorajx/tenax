@@ -11,7 +11,7 @@ import { WORKSPACES } from "../app/workspaces";
 const PRIVACY = [
   {
     title: "On this device",
-    text: "Password Generator, the strength part of Password Check, URL Checker, QR Code Checker, Message Checker, Windows Security, Startup & Services and Permissions do not send what you give them over the network. The URL Checker never opens the address.",
+    text: "Password Generator, the strength part of Password Check, URL Checker, QR Code Checker, Message Checker, Windows Security, Startup & Services, Permissions and Integrity Watch do not send what you give them over the network. The URL Checker never opens the address.",
   },
   {
     title: "DNS queries",
