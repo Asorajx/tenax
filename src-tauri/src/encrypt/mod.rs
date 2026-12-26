@@ -2,7 +2,7 @@
 // format (age-encryption.org), so other age tools can open the result. The original is never
 // changed, the password is never kept and nothing is sent.
 
-mod output;
+pub(crate) mod output;
 
 use std::fs::File;
 use std::io::{self, BufReader};

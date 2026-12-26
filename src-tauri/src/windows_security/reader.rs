@@ -334,7 +334,7 @@ fn updates() -> Result<UpdateStatus> {
 
 // Reads the Windows version from the registry. The product name there still says "Windows 10"
 // on Windows 11, so the name comes from the build number instead (22000 and above is Windows 11).
-fn windows_version() -> Option<String> {
+pub(crate) fn windows_version() -> Option<String> {
     const KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
 
     // A value that cannot be read is simply left out of the version text.

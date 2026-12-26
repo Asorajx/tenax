@@ -39,6 +39,8 @@ sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 flate2 = "1.1.11"
 schannel = "0.1.30"
+# Investigate: each case is one SQLite database. "bundled" builds SQLite into Tenax.
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Microsoft's Windows API bindings. Tauri already includes these crates.
 [target.'cfg(windows)'.dependencies]

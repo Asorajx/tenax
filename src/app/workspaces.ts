@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { LockKeyhole, ScanSearch, Network, type LucideIcon } from "lucide-react";
+import { FolderSearch, LockKeyhole, ScanSearch, Network, type LucideIcon } from "lucide-react";
 import { TOOL_GROUPS, type Tool } from "./tools";
 
 /* =========================
@@ -19,11 +19,12 @@ export interface Workspace {
   network?: Tool["network"];
 }
 
-/* The order here is the order in the navigation and for Ctrl + 2 to 4. */
+/* The order here is the order in the navigation and for Ctrl + 2 to 5. */
 const DEFINITIONS: { id: string; label: string; icon: LucideIcon; groups: string[]; summary: string }[] = [
   { id: "check", label: "Check", icon: ScanSearch, groups: ["phishing"], summary: "Look into an email or a link." },
   { id: "network", label: "Network", icon: Network, groups: ["network"], summary: "Look into a domain, an address or a certificate." },
   { id: "protect", label: "Protect", icon: LockKeyhole, groups: ["password", "device"], summary: "Check your passwords and this PC's security settings." },
+  { id: "investigate", label: "Investigate", icon: FolderSearch, groups: ["investigate"], summary: "Keep and check the evidence for a case." },
 ];
 
 export const WORKSPACES: Workspace[] = DEFINITIONS.map((definition): Workspace => {

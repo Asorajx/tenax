@@ -130,6 +130,7 @@
   --ws-network: #6fb7bd;
   --ws-protect: #c9a0dd;
   --ws-device: #8fb2d9;
+  --ws-investigate: #d9b37c;
 }
 
 :root[data-theme="light"] {
@@ -141,6 +142,7 @@
   --ws-network: #2f7479;
   --ws-protect: #87499f;
   --ws-device: #3b6a9c;
+  --ws-investigate: #8a5a17;
 }
 
 /* Secondary text is brighter in the floating layout, since it sits over a translucent window. */

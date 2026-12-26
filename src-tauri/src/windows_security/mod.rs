@@ -9,7 +9,7 @@
 
 mod findings;
 #[cfg(windows)]
-mod reader;
+pub(crate) mod reader;
 pub(crate) mod settings;
 
 use crate::finding::Finding;

@@ -3,12 +3,15 @@ import { useTheme } from "./app/theme";
 import { useWindowMode } from "./app/window";
 import { useLastTools, workspaceOf, WORKSPACES } from "./app/workspaces";
 import { ALL_TOOLS } from "./app/tools";
+import type { CaseView } from "./app/cases";
 import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
+import Cases from "./pages/Cases";
 import Connections from "./pages/Connections";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
 import EncryptFiles from "./pages/EncryptFiles";
+import Evidence from "./pages/Evidence";
 import IntegrityWatch from "./pages/IntegrityWatch";
 import MessageChecker from "./pages/MessageChecker";
 import MyNetwork from "./pages/MyNetwork";
@@ -30,8 +33,8 @@ import WindowsSecurity from "./pages/WindowsSecurity";
    App
    ========================= */
 
-/* Ctrl + 1 opens Home, Ctrl + 2 to 4 open the first tool of each workspace. Ctrl + Tab and */
-/* Ctrl + Shift + Tab go round those four in order. */
+/* Ctrl + 1 opens Home, Ctrl + 2 to 5 open the first tool of each workspace. Ctrl + Tab and */
+/* Ctrl + Shift + Tab go round those five in order. */
 const SHORTCUT_PAGES = ["home", ...WORKSPACES.map((workspace) => workspace.tools[0].id)];
 
 export default function App() {
@@ -42,6 +45,9 @@ export default function App() {
 
   /* The section of Settings that is open. */
   const [settingsTab, setSettingsTab] = useState("general");
+
+  /* The case that is open in Investigate. Closing Tenax closes it. */
+  const [openCase, setOpenCase] = useState<CaseView | null>(null);
 
   /* The window follows the theme: its title bar and backdrop. */
   useWindowMode(theme);
@@ -83,7 +89,7 @@ export default function App() {
 
       const shortcutPage = SHORTCUT_PAGES[Number(event.key) - 1];
       if (event.key === "Tab") {
-        /* Round the four sections: Home, then the three workspaces. From Settings, forwards goes to Home and */
+        /* Round the five sections: Home, then the four workspaces. From Settings, forwards goes to Home and */
         /* backwards to the last one. A workspace comes back to the tool last open in it. */
         const sections = SHORTCUT_PAGES;
         const here =
@@ -187,6 +193,12 @@ export default function App() {
           onSend={sendTo}
         />
       );
+    }
+    if (tool?.id === "cases") {
+      return <Cases tool={tool} openCase={openCase} onOpenCase={setOpenCase} onShowEvidence={() => setPage("evidence")} />;
+    }
+    if (tool?.id === "evidence") {
+      return <Evidence tool={tool} openCase={openCase} onOpenCase={setOpenCase} onShowCases={() => setPage("cases")} />;
     }
     if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;
     if (tool?.id === "my-network") return <MyNetwork tool={tool} onSend={sendTo} />;

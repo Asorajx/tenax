@@ -1,0 +1,59 @@
+/* =========================
+   Cases
+   ========================= */
+
+/* These must match the structs in src-tauri/src/investigate. */
+export interface Evidence {
+  id: number;
+  name: string;
+  original: string;
+  stored: string;
+  size: number;
+  sha256: string;
+  modified: number | null;
+  added: number;
+  computer: string;
+  windows: string;
+  timezone: string;
+  tenax: string;
+  note: string;
+}
+
+export interface CaseView {
+  folder: string;
+  name: string;
+  created: number;
+  evidence: Evidence[];
+  history: { time: number; action: string; detail: string; hash: string }[];
+  synced: boolean;
+}
+
+export const SYNC_WARNING = "This folder is in OneDrive, so the case and its evidence are uploaded.";
+
+/* The local date and time, with the time zone. */
+export function when(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" });
+}
+
+/* Only the name and folder of each recent case are remembered, on this PC. */
+export interface RecentCase {
+  name: string;
+  folder: string;
+}
+
+const KEY = "tenax-cases";
+
+export function recentCases(): RecentCase[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((item) => typeof item?.folder === "string" && typeof item?.name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentCases(list: RecentCase[]): RecentCase[] {
+  const kept = list.slice(0, 8);
+  localStorage.setItem(KEY, JSON.stringify(kept));
+  return kept;
+}

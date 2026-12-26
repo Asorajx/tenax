@@ -30,6 +30,10 @@
   --ws: var(--ws-network);
 }
 
+.floating-shell[data-ws="investigate"] {
+  --ws: var(--ws-investigate);
+}
+
 .floating-shell[data-ws="protect"] {
   --ws: var(--ws-protect);
 }
@@ -156,6 +160,10 @@
 
 .dock-item[data-workspace="network"] {
   --ws: var(--ws-network);
+}
+
+.dock-item[data-workspace="investigate"] {
+  --ws: var(--ws-investigate);
 }
 
 .dock-item[data-workspace="protect"] {

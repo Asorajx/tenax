@@ -1,0 +1,657 @@
+// A case is a folder holding case.db and a copy of each piece of evidence. Every action is written
+// to the case's history, and each entry includes the fingerprint of the one before it, so a
+// careless or partial edit shows up. There is no interface code here.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+// Marks a database as a Tenax case ("TNXC"), and the version of its tables.
+const APPLICATION_ID: i32 = 0x544E_5843;
+const VERSION: i32 = 1;
+
+pub const DATABASE: &str = "case.db";
+const EVIDENCE: &str = "evidence";
+
+// The largest file taken in as evidence.
+const LIMIT: u64 = 1024 * 1024 * 1024;
+
+const SCHEMA: &str = "
+CREATE TABLE case_info (name TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL, original TEXT NOT NULL, stored TEXT NOT NULL,
+    size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+    modified INTEGER, added INTEGER NOT NULL,
+    computer TEXT NOT NULL, windows TEXT NOT NULL, timezone TEXT NOT NULL, tenax TEXT NOT NULL,
+    note TEXT NOT NULL, removed INTEGER
+);
+CREATE TABLE history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL,
+    previous TEXT NOT NULL, hash TEXT NOT NULL
+);
+";
+
+// Where the evidence came from, noted when it is added.
+pub struct Origin {
+    pub computer: String,
+    pub windows: String,
+    pub timezone: String,
+    pub note: String,
+}
+
+#[derive(Serialize)]
+pub struct Evidence {
+    pub id: i64,
+    pub name: String,
+    pub original: String,
+    pub stored: String,
+    pub size: u64,
+    pub sha256: String,
+    // Times are in seconds since 1970, UTC.
+    pub modified: Option<i64>,
+    pub added: i64,
+    pub computer: String,
+    pub windows: String,
+    pub timezone: String,
+    pub tenax: String,
+    pub note: String,
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    pub time: i64,
+    pub action: String,
+    pub detail: String,
+    pub hash: String,
+}
+
+#[derive(Serialize)]
+pub struct Case {
+    pub folder: String,
+    pub name: String,
+    pub created: i64,
+    pub evidence: Vec<Evidence>,
+    pub history: Vec<Entry>,
+}
+
+#[derive(Serialize)]
+pub struct Checked {
+    pub id: i64,
+    pub name: String,
+    // "unchanged", "changed" or "missing".
+    pub state: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct Verification {
+    pub checked: Vec<Checked>,
+    // Whether every history entry still matches its fingerprint and the evidence list.
+    pub history_intact: bool,
+    // Files in the evidence folder that the case does not list.
+    pub unlisted: Vec<String>,
+}
+
+impl Verification {
+    pub fn problems(&self) -> usize {
+        let files = self.checked.iter().filter(|item| item.state != "unchanged");
+        files.count() + self.unlisted.len() + usize::from(!self.history_intact)
+    }
+}
+
+fn now() -> i64 {
+    seconds(SystemTime::now()).unwrap_or(0)
+}
+
+fn seconds(time: SystemTime) -> Option<i64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs() as i64)
+}
+
+fn database(error: rusqlite::Error) -> String {
+    format!("The case could not be read or saved. {error}")
+}
+
+// The fingerprint of a history entry. Writing it as a list keeps the parts from running together.
+fn link(previous: &str, time: i64, action: &str, detail: &str) -> String {
+    let text = serde_json::to_string(&(previous, time, action, detail)).unwrap_or_default();
+    hex(Sha256::digest(text.as_bytes()).as_slice())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn record(transaction: &Transaction, action: &str, detail: &str) -> rusqlite::Result<()> {
+    let previous: String = transaction
+        .query_row(
+            "SELECT hash FROM history ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let time = now();
+    let hash = link(&previous, time, action, detail);
+    transaction.execute(
+        "INSERT INTO history (time, action, detail, previous, hash) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![time, action, detail, previous, hash],
+    )?;
+    Ok(())
+}
+
+// Runs a change and its history entry together, so neither is ever saved without the other.
+fn change(
+    connection: &mut Connection,
+    action: impl FnOnce(&Transaction) -> rusqlite::Result<()>,
+) -> Result<(), String> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database)?;
+    action(&transaction).map_err(database)?;
+    transaction.commit().map_err(database)
+}
+
+// A name that can be used for a folder.
+fn folder_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    let reserved = ["CON", "PRN", "AUX", "NUL"];
+    let stem = name.split('.').next().unwrap_or_default().to_uppercase();
+    let numbered = stem.len() == 4
+        && (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.ends_with(|last: char| last.is_ascii_digit());
+    if name.is_empty() {
+        Err("Give the case a name.".to_string())
+    } else if name.chars().count() > 80 {
+        Err("That name is too long. Use 80 characters or fewer.".to_string())
+    } else if name.ends_with('.')
+        || name
+            .chars()
+            .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+        || reserved.contains(&stem.as_str())
+        || numbered
+    {
+        Err("Windows does not allow that as a folder name.".to_string())
+    } else {
+        Ok(name)
+    }
+}
+
+// Makes a new case folder inside the chosen one and returns its path.
+pub fn create(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = folder_name(name)?;
+    let folder = parent.join(name);
+    fs::create_dir(&folder).map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => "Something with that name is already there.".to_string(),
+        _ => format!("The case could not be created there. {error}"),
+    })?;
+    let made = (|| {
+        fs::create_dir(folder.join(EVIDENCE))
+            .map_err(|error| format!("The case could not be created there. {error}"))?;
+        let mut connection = Connection::open(folder.join(DATABASE)).map_err(database)?;
+        change(&mut connection, |transaction| {
+            transaction.execute_batch(SCHEMA)?;
+            transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+            transaction.pragma_update(None, "user_version", VERSION)?;
+            transaction.execute(
+                "INSERT INTO case_info (name, created) VALUES (?1, ?2)",
+                params![name, now()],
+            )?;
+            record(transaction, "Case created", name)
+        })
+    })();
+    if made.is_err() {
+        // Only what was just made is removed: the folder did not exist a moment ago.
+        let _ = fs::remove_dir_all(&folder);
+    }
+    made.map(|()| folder)
+}
+
+// Opens the database of an existing case, and refuses anything else.
+fn connect(folder: &Path) -> Result<Connection, String> {
+    let not_a_case = || "That folder is not a Tenax case.".to_string();
+    let path = folder.join(DATABASE);
+    if !path.is_file() {
+        return Err(not_a_case());
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(database)?;
+    let pragma = |name| -> Result<i32, String> {
+        connection
+            .pragma_query_value(None, name, |row| row.get(0))
+            .map_err(|_| not_a_case())
+    };
+    if pragma("application_id")? != APPLICATION_ID {
+        return Err(not_a_case());
+    }
+    if pragma("user_version")? > VERSION {
+        return Err("That case was made by a newer version of Tenax.".to_string());
+    }
+    Ok(connection)
+}
+
+fn evidence(connection: &Connection) -> rusqlite::Result<Vec<Evidence>> {
+    let mut statement = connection.prepare(
+        "SELECT id, name, original, stored, size, sha256, modified, added, computer, windows, \
+         timezone, tenax, note FROM evidence WHERE removed IS NULL ORDER BY id",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(Evidence {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                original: row.get(2)?,
+                stored: row.get(3)?,
+                size: row.get::<_, i64>(4)? as u64,
+                sha256: row.get(5)?,
+                modified: row.get(6)?,
+                added: row.get(7)?,
+                computer: row.get(8)?,
+                windows: row.get(9)?,
+                timezone: row.get(10)?,
+                tenax: row.get(11)?,
+                note: row.get(12)?,
+            })
+        })?
+        .collect()
+}
+
+pub fn load(folder: &Path) -> Result<Case, String> {
+    let connection = connect(folder)?;
+    let (name, created) = connection
+        .query_row("SELECT name, created FROM case_info", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(database)?;
+    let mut statement = connection
+        .prepare("SELECT time, action, detail, hash FROM history ORDER BY id DESC")
+        .map_err(database)?;
+    let history = statement
+        .query_map([], |row| {
+            Ok(Entry {
+                time: row.get(0)?,
+                action: row.get(1)?,
+                detail: row.get(2)?,
+                hash: row.get(3)?,
+            })
+        })
+        .and_then(Iterator::collect)
+        .map_err(database)?;
+    Ok(Case {
+        folder: folder.display().to_string(),
+        name,
+        created,
+        evidence: evidence(&connection).map_err(database)?,
+        history,
+    })
+}
+
+// Reads a whole file, passing each block on, and returns its fingerprint and size.
+fn read_through(from: &mut File, to: &mut impl Write) -> io::Result<(String, u64)> {
+    let mut hash = Sha256::new();
+    let mut size = 0;
+    let mut block = vec![0; 65536];
+    loop {
+        let read = from.read(&mut block)?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > LIMIT {
+            return Err(io::Error::other(
+                "The file grew past 1 GB while it was read.",
+            ));
+        }
+        hash.update(&block[..read]);
+        to.write_all(&block[..read])?;
+    }
+    Ok((hex(hash.finalize().as_slice()), size))
+}
+
+fn fingerprint(path: &Path) -> io::Result<String> {
+    Ok(read_through(&mut File::open(path)?, &mut io::sink())?.0)
+}
+
+fn read_only(path: &Path, on: bool) -> io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(on);
+    fs::set_permissions(path, permissions)
+}
+
+// Copies a file into the case, checks the copy and records it. The original is only read.
+pub fn add(folder: &Path, from: &Path, origin: Origin) -> Result<(), String> {
+    let mut connection = connect(folder)?;
+    let unreadable = |error: io::Error| format!("That file could not be read. {error}");
+    let metadata = fs::metadata(from).map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err("Choose a file.".to_string());
+    }
+    if metadata.len() > LIMIT {
+        return Err("That file is over 1 GB, which is more than a case takes.".to_string());
+    }
+    let inside = |path: &Path| path.canonicalize().map_err(unreadable);
+    if inside(from)?.starts_with(inside(folder)?) {
+        return Err("That file is already part of the case folder.".to_string());
+    }
+    let name = from
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+
+    // The number in front keeps two files with the same name apart.
+    let mut number = 1;
+    let (stored, to) = loop {
+        let stored = format!("{number}-{name}");
+        let to = folder.join(EVIDENCE).join(&stored);
+        if !to.try_exists().unwrap_or(true) {
+            break (stored, to);
+        }
+        number += 1;
+        if number > 100_000 {
+            return Err("The evidence folder could not be written to.".to_string());
+        }
+    };
+
+    let mut source = File::open(from).map_err(unreadable)?;
+    let mut copied = (String::new(), 0);
+    crate::encrypt::output::write(&to, |file| {
+        copied = read_through(&mut source, file).map_err(unreadable)?;
+        Ok(())
+    })?;
+    let (sha256, size) = copied;
+
+    let saved = (|| {
+        if fingerprint(&to).map_err(unreadable)? != sha256 {
+            return Err("The copy did not match the file, so it was not kept.".to_string());
+        }
+        read_only(&to, true).map_err(unreadable)?;
+        change(&mut connection, |transaction| {
+            transaction.execute(
+                "INSERT INTO evidence (name, original, stored, size, sha256, modified, added, \
+                 computer, windows, timezone, tenax, note) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    name,
+                    from.display().to_string(),
+                    stored,
+                    size as i64,
+                    sha256,
+                    metadata.modified().ok().and_then(seconds),
+                    now(),
+                    origin.computer,
+                    origin.windows,
+                    origin.timezone,
+                    env!("CARGO_PKG_VERSION"),
+                    origin.note.trim(),
+                ],
+            )?;
+            record(
+                transaction,
+                "Evidence added",
+                &format!("{name} · SHA-256 {sha256}"),
+            )
+        })
+    })();
+    if saved.is_err() {
+        let _ = read_only(&to, false);
+        let _ = fs::remove_file(&to);
+    }
+    saved
+}
+
+// Takes a piece of evidence out of the case. `discard` removes the copy, and if it fails the
+// record stays as it was.
+pub fn remove(
+    folder: &Path,
+    id: i64,
+    discard: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut connection = connect(folder)?;
+    let item = evidence(&connection)
+        .map_err(database)?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or("That evidence is no longer in the case.")?;
+    let path = stored_path(folder, &item.stored)?;
+    if path.try_exists().unwrap_or(false) {
+        read_only(&path, false)
+            .map_err(|error| format!("The copy could not be removed. {error}"))?;
+        discard(&path)?;
+    }
+    change(&mut connection, |transaction| {
+        transaction.execute(
+            "UPDATE evidence SET removed = ?1 WHERE id = ?2",
+            params![now(), id],
+        )?;
+        record(
+            transaction,
+            "Evidence removed",
+            &format!("{} · SHA-256 {}", item.name, item.sha256),
+        )
+    })
+}
+
+// The stored name comes from the database, so it is only ever treated as a file name.
+fn stored_path(folder: &Path, stored: &str) -> Result<PathBuf, String> {
+    match Path::new(stored).file_name() {
+        Some(name) if name == stored => Ok(folder.join(EVIDENCE).join(name)),
+        _ => Err("The case lists a file outside its evidence folder.".to_string()),
+    }
+}
+
+fn history_intact(connection: &Connection) -> rusqlite::Result<bool> {
+    let mut statement = connection
+        .prepare("SELECT time, action, detail, previous, hash FROM history ORDER BY id")?;
+    let mut rows = statement.query([])?;
+    let mut last = String::new();
+    let mut added = Vec::new();
+    while let Some(row) = rows.next()? {
+        let (time, action, detail): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        let (previous, hash): (String, String) = (row.get(3)?, row.get(4)?);
+        if previous != last || hash != link(&previous, time, &action, &detail) {
+            return Ok(false);
+        }
+        if action == "Evidence added" {
+            added.push(detail);
+        }
+        last = hash;
+    }
+    // Each listed file must be one the history says was added, with the same fingerprint.
+    Ok(evidence(connection)?
+        .iter()
+        .all(|item| added.contains(&format!("{} · SHA-256 {}", item.name, item.sha256))))
+}
+
+// Recalculates every fingerprint and checks the history, then records that this was done.
+pub fn verify(folder: &Path) -> Result<Verification, String> {
+    let mut connection = connect(folder)?;
+    let items = evidence(&connection).map_err(database)?;
+    let checked = items
+        .iter()
+        .map(|item| {
+            let state = match stored_path(folder, &item.stored).map(|path| fingerprint(&path)) {
+                Ok(Ok(found)) if found == item.sha256 => "unchanged",
+                Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => "missing",
+                _ => "changed",
+            };
+            Checked {
+                id: item.id,
+                name: item.name.clone(),
+                state,
+            }
+        })
+        .collect();
+    let mut unlisted: Vec<String> = fs::read_dir(folder.join(EVIDENCE))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !items.iter().any(|item| &item.stored == name))
+        .collect();
+    unlisted.sort();
+
+    let result = Verification {
+        checked,
+        history_intact: history_intact(&connection).map_err(database)?,
+        unlisted,
+    };
+    let summary = format!(
+        "{} checked · {} found",
+        crate::finding::count_of(result.checked.len(), "file"),
+        crate::finding::count_of(result.problems(), "problem"),
+    );
+    change(&mut connection, |transaction| {
+        record(transaction, "Case verified", &summary)
+    })?;
+    Ok(result)
+}
+
+// =========================
+// Tests
+// =========================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("tenax-case-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn origin() -> Origin {
+        Origin {
+            computer: "PC".into(),
+            windows: "Windows 11".into(),
+            timezone: "UTC".into(),
+            note: " from a test ".into(),
+        }
+    }
+
+    fn clear(root: &Path, case: &Path) {
+        for entry in fs::read_dir(case.join(EVIDENCE)).unwrap().flatten() {
+            read_only(&entry.path(), false).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn states(case: &Path) -> Vec<&'static str> {
+        let found = verify(case).unwrap();
+        found.checked.iter().map(|item| item.state).collect()
+    }
+
+    #[test]
+    fn evidence_is_copied_recorded_and_checked() {
+        let root = scratch("evidence");
+        let original = root.join("log.txt");
+        fs::write(&original, "abc").unwrap();
+        let case = create(&root, "First").unwrap();
+
+        add(&case, &original, origin()).unwrap();
+        add(&case, &original, origin()).unwrap();
+        let loaded = load(&case).unwrap();
+        assert_eq!(loaded.name, "First");
+        assert_eq!(loaded.evidence.len(), 2);
+        assert_eq!(
+            loaded.evidence[0].sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(loaded.evidence[0].note, "from a test");
+        assert_ne!(loaded.evidence[0].stored, loaded.evidence[1].stored);
+        // The original is left alone, and the copy cannot be overwritten by accident.
+        assert_eq!(fs::read_to_string(&original).unwrap(), "abc");
+        let copy = case.join(EVIDENCE).join(&loaded.evidence[0].stored);
+        assert!(fs::write(&copy, "xyz").is_err());
+        assert_eq!(states(&case), ["unchanged", "unchanged"]);
+        assert_eq!(verify(&case).unwrap().problems(), 0);
+
+        read_only(&copy, false).unwrap();
+        fs::write(&copy, "abd").unwrap();
+        fs::write(case.join(EVIDENCE).join("extra.txt"), "new").unwrap();
+        assert_eq!(states(&case), ["changed", "unchanged"]);
+        assert_eq!(verify(&case).unwrap().unlisted, ["extra.txt"]);
+        fs::remove_file(&copy).unwrap();
+        assert_eq!(states(&case), ["missing", "unchanged"]);
+
+        // A file inside the case cannot be added to it again.
+        assert!(add(&case, &case.join(EVIDENCE).join("extra.txt"), origin()).is_err());
+        clear(&root, &case);
+    }
+
+    #[test]
+    fn edited_history_is_noticed() {
+        let root = scratch("history");
+        let original = root.join("a.txt");
+        fs::write(&original, "a").unwrap();
+        let case = create(&root, "Second").unwrap();
+        add(&case, &original, origin()).unwrap();
+        assert!(verify(&case).unwrap().history_intact);
+
+        let connection = Connection::open(case.join(DATABASE)).unwrap();
+        let edit = |sql: &str| connection.execute(sql, []).unwrap();
+        // Changing the listed fingerprint no longer matches what was recorded.
+        edit("UPDATE evidence SET sha256 = 'other'");
+        assert!(!verify(&case).unwrap().history_intact);
+        edit(
+            "UPDATE evidence SET sha256 = (SELECT substr(detail, instr(detail, 'SHA-256 ') + 8) \
+              FROM history WHERE action = 'Evidence added')",
+        );
+        assert!(verify(&case).unwrap().history_intact);
+        edit("UPDATE history SET detail = 'rewritten' WHERE id = 1");
+        assert!(!verify(&case).unwrap().history_intact);
+        drop(connection);
+        clear(&root, &case);
+    }
+
+    #[test]
+    fn removing_evidence_keeps_a_record() {
+        let root = scratch("remove");
+        let original = root.join("a.txt");
+        fs::write(&original, "a").unwrap();
+        let case = create(&root, "Third").unwrap();
+        add(&case, &original, origin()).unwrap();
+        let id = load(&case).unwrap().evidence[0].id;
+
+        // A copy that cannot be removed leaves the case as it was.
+        assert!(remove(&case, id, |_| Err("no".into())).is_err());
+        assert_eq!(load(&case).unwrap().evidence.len(), 1);
+        remove(&case, id, |path| {
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let loaded = load(&case).unwrap();
+        assert!(loaded.evidence.is_empty());
+        assert_eq!(loaded.history[0].action, "Evidence removed");
+        assert_eq!(verify(&case).unwrap().problems(), 0);
+        clear(&root, &case);
+    }
+
+    #[test]
+    fn only_real_cases_and_safe_names_are_accepted() {
+        let root = scratch("names");
+        for name in [
+            "", "  ", "a/b", r"..\up", "..", "CON", "com1.txt", "ends.", "a:b",
+        ] {
+            assert!(create(&root, name).is_err(), "{name:?} was accepted");
+        }
+        create(&root, "Taken").unwrap();
+        assert!(create(&root, "Taken").is_err());
+        assert!(load(&root).is_err());
+        fs::write(root.join(DATABASE), "not a database").unwrap();
+        assert!(load(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

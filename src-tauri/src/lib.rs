@@ -9,6 +9,7 @@ mod finding;
 #[cfg(windows)]
 mod form_history;
 mod integrity;
+mod investigate;
 mod ip_info;
 mod message_check;
 mod my_network;
@@ -68,6 +69,13 @@ pub fn run() {
             startup_items::check_startup,
             integrity::save_snapshot,
             integrity::compare_snapshot,
+            investigate::synced_folder,
+            investigate::create_case,
+            investigate::open_case,
+            investigate::add_evidence,
+            investigate::verify_case,
+            investigate::remove_evidence,
+            investigate::delete_case,
             encrypt::pick_file,
             encrypt::encrypt_file,
             encrypt::decrypt_file,
