@@ -41,6 +41,8 @@ flate2 = "1.1.11"
 schannel = "0.1.30"
 # Investigate: each case is one SQLite database. "bundled" builds SQLite into Tenax.
 rusqlite = { version = "0.44", features = ["bundled"] }
+# Investigate: reads the XML of each Windows event.
+quick-xml = "0.42"
 
 # Microsoft's Windows API bindings. Tauri already includes these crates.
 [target.'cfg(windows)'.dependencies]
@@ -62,6 +64,7 @@ windows = { version = "0.62", features = [
     "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
     "Win32_System_DataExchange",
+    "Win32_System_EventLog",
     "Win32_System_Memory",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",

@@ -13,9 +13,17 @@ use rusqlite::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::event;
+
 // Marks a database as a Tenax case ("TNXC"), and the version of its tables.
 const APPLICATION_ID: i32 = 0x544E_5843;
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
+
+// The most events a case holds.
+const MOST_EVENTS: usize = 500_000;
+
+// How many events are shown at a time.
+pub const PAGE: usize = 100;
 
 pub const DATABASE: &str = "case.db";
 const EVIDENCE: &str = "evidence";
@@ -38,6 +46,27 @@ CREATE TABLE history (
     time INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL,
     previous TEXT NOT NULL, hash TEXT NOT NULL
 );
+";
+
+// What version 2 added: the events read out of a log. events is empty until a file has been read.
+const UPGRADE_2: &str = "
+ALTER TABLE evidence ADD COLUMN events INTEGER;
+ALTER TABLE evidence ADD COLUMN first INTEGER;
+ALTER TABLE evidence ADD COLUMN last INTEGER;
+ALTER TABLE evidence ADD COLUMN problem TEXT;
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    evidence INTEGER NOT NULL,
+    record INTEGER NOT NULL, time INTEGER NOT NULL, time_text TEXT NOT NULL,
+    provider TEXT NOT NULL, code INTEGER NOT NULL, level INTEGER NOT NULL,
+    channel TEXT NOT NULL, computer TEXT NOT NULL,
+    user TEXT NOT NULL, target TEXT NOT NULL, address TEXT NOT NULL,
+    process TEXT NOT NULL, file TEXT NOT NULL,
+    summary TEXT NOT NULL, raw TEXT NOT NULL
+);
+CREATE INDEX events_order ON events (evidence, time, record);
+CREATE INDEX events_time ON events (time);
+CREATE INDEX events_code ON events (code);
 ";
 
 // Where the evidence came from, noted when it is added.
@@ -64,6 +93,22 @@ pub struct Evidence {
     pub timezone: String,
     pub tenax: String,
     pub note: String,
+    // For a log: how many events were read, the first and last time, and why any were not.
+    pub events: Option<i64>,
+    pub first: Option<i64>,
+    pub last: Option<i64>,
+    pub problem: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Row {
+    pub id: i64,
+    pub time: i64,
+    pub code: u32,
+    pub level: u8,
+    pub provider: String,
+    pub computer: String,
+    pub summary: String,
 }
 
 #[derive(Serialize)]
@@ -200,6 +245,7 @@ pub fn create(parent: &Path, name: &str) -> Result<PathBuf, String> {
         let mut connection = Connection::open(folder.join(DATABASE)).map_err(database)?;
         change(&mut connection, |transaction| {
             transaction.execute_batch(SCHEMA)?;
+            transaction.execute_batch(UPGRADE_2)?;
             transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
             transaction.pragma_update(None, "user_version", VERSION)?;
             transaction.execute(
@@ -223,7 +269,7 @@ fn connect(folder: &Path) -> Result<Connection, String> {
     if !path.is_file() {
         return Err(not_a_case());
     }
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
@@ -236,8 +282,19 @@ fn connect(folder: &Path) -> Result<Connection, String> {
     if pragma("application_id")? != APPLICATION_ID {
         return Err(not_a_case());
     }
-    if pragma("user_version")? > VERSION {
+    let version = pragma("user_version")?;
+    // Events of removed evidence are overwritten, not only marked as free space.
+    connection
+        .pragma_update(None, "secure_delete", true)
+        .map_err(database)?;
+    if version > VERSION {
         return Err("That case was made by a newer version of Tenax.".to_string());
+    }
+    if version < 2 {
+        change(&mut connection, |transaction| {
+            transaction.execute_batch(UPGRADE_2)?;
+            transaction.pragma_update(None, "user_version", VERSION)
+        })?;
     }
     Ok(connection)
 }
@@ -245,7 +302,7 @@ fn connect(folder: &Path) -> Result<Connection, String> {
 fn evidence(connection: &Connection) -> rusqlite::Result<Vec<Evidence>> {
     let mut statement = connection.prepare(
         "SELECT id, name, original, stored, size, sha256, modified, added, computer, windows, \
-         timezone, tenax, note FROM evidence WHERE removed IS NULL ORDER BY id",
+         timezone, tenax, note, events, first, last, problem FROM evidence WHERE removed IS NULL ORDER BY id",
     )?;
     statement
         .query_map([], |row| {
@@ -263,6 +320,10 @@ fn evidence(connection: &Connection) -> rusqlite::Result<Vec<Evidence>> {
                 timezone: row.get(10)?,
                 tenax: row.get(11)?,
                 note: row.get(12)?,
+                events: row.get(13)?,
+                first: row.get(14)?,
+                last: row.get(15)?,
+                problem: row.get(16)?,
             })
         })?
         .collect()
@@ -330,8 +391,73 @@ fn read_only(path: &Path, on: bool) -> io::Result<()> {
     fs::set_permissions(path, permissions)
 }
 
+// The next free name in the evidence folder. The number in front keeps two files apart.
+fn free_name(folder: &Path, name: &str) -> Result<(String, PathBuf), String> {
+    for number in 1..100_000 {
+        let stored = format!("{number}-{name}");
+        let to = folder.join(EVIDENCE).join(&stored);
+        if !to.try_exists().unwrap_or(true) {
+            return Ok((stored, to));
+        }
+    }
+    Err("The evidence folder could not be written to.".to_string())
+}
+
+struct Copy {
+    name: String,
+    original: String,
+    stored: String,
+    size: u64,
+    sha256: String,
+    modified: Option<i64>,
+}
+
+// Records a copy that is now in the evidence folder. If that fails, the copy is not kept.
+fn keep(connection: &mut Connection, to: &Path, copy: Copy, origin: Origin) -> Result<i64, String> {
+    let unreadable = |error: io::Error| format!("The copy could not be read. {error}");
+    let mut id = 0;
+    let saved = (|| {
+        if fingerprint(to).map_err(unreadable)? != copy.sha256 {
+            return Err("The copy did not match the file, so it was not kept.".to_string());
+        }
+        read_only(to, true).map_err(unreadable)?;
+        change(connection, |transaction| {
+            transaction.execute(
+                "INSERT INTO evidence (name, original, stored, size, sha256, modified, added, \
+                 computer, windows, timezone, tenax, note) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    copy.name,
+                    copy.original,
+                    copy.stored,
+                    copy.size as i64,
+                    copy.sha256,
+                    copy.modified,
+                    now(),
+                    origin.computer,
+                    origin.windows,
+                    origin.timezone,
+                    env!("CARGO_PKG_VERSION"),
+                    origin.note.trim(),
+                ],
+            )?;
+            id = transaction.last_insert_rowid();
+            record(
+                transaction,
+                "Evidence added",
+                &format!("{} · SHA-256 {}", copy.name, copy.sha256),
+            )
+        })
+    })();
+    if saved.is_err() {
+        let _ = read_only(to, false);
+        let _ = fs::remove_file(to);
+    }
+    saved.map(|()| id)
+}
+
 // Copies a file into the case, checks the copy and records it. The original is only read.
-pub fn add(folder: &Path, from: &Path, origin: Origin) -> Result<(), String> {
+pub fn add(folder: &Path, from: &Path, origin: Origin) -> Result<i64, String> {
     let mut connection = connect(folder)?;
     let unreadable = |error: io::Error| format!("That file could not be read. {error}");
     let metadata = fs::metadata(from).map_err(unreadable)?;
@@ -348,20 +474,7 @@ pub fn add(folder: &Path, from: &Path, origin: Origin) -> Result<(), String> {
     let name = from
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-
-    // The number in front keeps two files with the same name apart.
-    let mut number = 1;
-    let (stored, to) = loop {
-        let stored = format!("{number}-{name}");
-        let to = folder.join(EVIDENCE).join(&stored);
-        if !to.try_exists().unwrap_or(true) {
-            break (stored, to);
-        }
-        number += 1;
-        if number > 100_000 {
-            return Err("The evidence folder could not be written to.".to_string());
-        }
-    };
+    let (stored, to) = free_name(folder, &name)?;
 
     let mut source = File::open(from).map_err(unreadable)?;
     let mut copied = (String::new(), 0);
@@ -369,45 +482,199 @@ pub fn add(folder: &Path, from: &Path, origin: Origin) -> Result<(), String> {
         copied = read_through(&mut source, file).map_err(unreadable)?;
         Ok(())
     })?;
-    let (sha256, size) = copied;
+    let copy = Copy {
+        name,
+        original: from.display().to_string(),
+        stored,
+        size: copied.1,
+        sha256: copied.0,
+        modified: metadata.modified().ok().and_then(seconds),
+    };
+    keep(&mut connection, &to, copy, origin)
+}
 
-    let saved = (|| {
-        if fingerprint(&to).map_err(unreadable)? != sha256 {
-            return Err("The copy did not match the file, so it was not kept.".to_string());
+// The ending of a file that is still being written by `produce`.
+const COLLECTING: &str = ".collecting";
+
+// Adds a file that `produce` writes straight into the case, such as a log exported by Windows.
+pub fn collect(
+    folder: &Path,
+    name: &str,
+    original: &str,
+    origin: Origin,
+    produce: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<i64, String> {
+    let mut connection = connect(folder)?;
+    let failed = |error: io::Error| format!("The log could not be saved. {error}");
+    // Anything left by a collection that was stopped part way is cleared first.
+    for entry in fs::read_dir(folder.join(EVIDENCE))
+        .map_err(failed)?
+        .flatten()
+    {
+        if entry.file_name().to_string_lossy().ends_with(COLLECTING) {
+            let _ = fs::remove_file(entry.path());
         }
-        read_only(&to, true).map_err(unreadable)?;
-        change(&mut connection, |transaction| {
-            transaction.execute(
-                "INSERT INTO evidence (name, original, stored, size, sha256, modified, added, \
-                 computer, windows, timezone, tenax, note) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![
-                    name,
-                    from.display().to_string(),
-                    stored,
-                    size as i64,
-                    sha256,
-                    metadata.modified().ok().and_then(seconds),
-                    now(),
-                    origin.computer,
-                    origin.windows,
-                    origin.timezone,
-                    env!("CARGO_PKG_VERSION"),
-                    origin.note.trim(),
-                ],
-            )?;
-            record(
-                transaction,
-                "Evidence added",
-                &format!("{name} · SHA-256 {sha256}"),
-            )
-        })
-    })();
-    if saved.is_err() {
-        let _ = read_only(&to, false);
-        let _ = fs::remove_file(&to);
     }
-    saved
+    let (stored, to) = free_name(folder, name)?;
+    let part = folder.join(EVIDENCE).join(format!("{stored}{COLLECTING}"));
+    let made = (|| {
+        produce(&part)?;
+        let size = fs::metadata(&part).map_err(failed)?.len();
+        if size > LIMIT {
+            return Err("That log is over 1 GB, which is more than a case takes.".to_string());
+        }
+        let sha256 = fingerprint(&part).map_err(failed)?;
+        fs::rename(&part, &to).map_err(failed)?;
+        Ok((sha256, size))
+    })();
+    if made.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    let (sha256, size) = made?;
+    let copy = Copy {
+        name: name.to_string(),
+        original: original.to_string(),
+        stored,
+        size,
+        sha256,
+        modified: None,
+    };
+    keep(&mut connection, &to, copy, origin)
+}
+
+// Reads the events out of a piece of evidence. `read` passes on the XML of each event until it is
+// told to stop, and says what stopped it if the whole log could not be read.
+pub fn read_events(
+    folder: &Path,
+    id: i64,
+    read: impl FnOnce(&Path, &mut dyn FnMut(&str) -> bool) -> Option<String>,
+) -> Result<(), String> {
+    let mut connection = connect(folder)?;
+    let item = evidence(&connection)
+        .map_err(database)?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or("That evidence is no longer in the case.")?;
+    if item.events.is_some() {
+        return Ok(());
+    }
+    let path = stored_path(folder, &item.stored)?;
+    change(&mut connection, |transaction| {
+        let held: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))?;
+        let room = MOST_EVENTS.saturating_sub(held as usize);
+        let mut insert = transaction.prepare(
+            "INSERT INTO events (evidence, record, time, time_text, provider, code, level, \
+             channel, computer, user, target, address, process, file, summary, raw) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        )?;
+        let (mut count, mut skipped, mut full) = (0, 0, false);
+        let mut failed = None;
+        let stopped = read(&path, &mut |raw| {
+            if count >= room {
+                full = true;
+                return false;
+            }
+            let Some(found) = event::parse(raw) else {
+                skipped += 1;
+                return true;
+            };
+            let saved = insert.execute(params![
+                id,
+                found.record,
+                found.time,
+                found.time_text,
+                found.provider,
+                found.code,
+                found.level,
+                found.channel,
+                found.computer,
+                found.field(&["SubjectUserName", "User"]),
+                found.field(&["TargetUserName"]),
+                found.field(&["IpAddress"]),
+                found.field(&["NewProcessName", "ProcessName"]),
+                found.field(&["ImagePath", "ServiceFileName", "Path"]),
+                event::summary(&found),
+                raw,
+            ]);
+            match saved {
+                Ok(_) => {
+                    count += 1;
+                    true
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    false
+                }
+            }
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        let problem = stopped.or_else(|| {
+            if full {
+                Some(format!(
+                    "The case is full at {MOST_EVENTS} events, so some were left out."
+                ))
+            } else if skipped > 0 {
+                Some(format!("{skipped} entries could not be understood."))
+            } else {
+                None
+            }
+        });
+        transaction.execute(
+            "UPDATE evidence SET events = ?1, problem = ?2, \
+             first = (SELECT MIN(time) FROM events WHERE evidence = ?3), \
+             last = (SELECT MAX(time) FROM events WHERE evidence = ?3) WHERE id = ?3",
+            params![count as i64, problem, id],
+        )?;
+        let state = if problem.is_some() {
+            " · incomplete"
+        } else {
+            ""
+        };
+        record(
+            transaction,
+            "Events read",
+            &format!("{} · {count} events{state}", item.name),
+        )
+    })
+}
+
+// One page of a log's events, newest first.
+pub fn list_events(folder: &Path, id: i64, offset: usize) -> Result<Vec<Row>, String> {
+    let connection = connect(folder)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, time, code, level, provider, computer, summary FROM events \
+             WHERE evidence = ?1 ORDER BY time DESC, record DESC LIMIT ?2 OFFSET ?3",
+        )
+        .map_err(database)?;
+    statement
+        .query_map(params![id, PAGE as i64, offset as i64], |row| {
+            Ok(Row {
+                id: row.get(0)?,
+                time: row.get(1)?,
+                code: row.get(2)?,
+                level: row.get(3)?,
+                provider: row.get(4)?,
+                computer: row.get(5)?,
+                summary: row.get(6)?,
+            })
+        })
+        .and_then(Iterator::collect)
+        .map_err(database)
+}
+
+// The XML of one event, as the log had it.
+pub fn raw_event(folder: &Path, id: i64) -> Result<String, String> {
+    connect(folder)?
+        .query_row("SELECT raw FROM events WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(database)?
+        .ok_or_else(|| "That event is no longer in the case.".to_string())
 }
 
 // Takes a piece of evidence out of the case. `discard` removes the copy, and if it fails the
@@ -430,6 +697,8 @@ pub fn remove(
         discard(&path)?;
     }
     change(&mut connection, |transaction| {
+        // The events came from the copy that is leaving, so they leave with it.
+        transaction.execute("DELETE FROM events WHERE evidence = ?1", [id])?;
         transaction.execute(
             "UPDATE evidence SET removed = ?1 WHERE id = ?2",
             params![now(), id],
@@ -637,6 +906,83 @@ mod tests {
         assert_eq!(loaded.history[0].action, "Evidence removed");
         assert_eq!(verify(&case).unwrap().problems(), 0);
         clear(&root, &case);
+    }
+
+    #[test]
+    fn events_are_read_listed_and_removed_with_their_log() {
+        let root = scratch("events");
+        let case = create(&root, "Logs").unwrap();
+        let id = collect(&case, "System.evtx", "made up", origin(), |to| {
+            fs::write(to, "log").map_err(|error| error.to_string())
+        })
+        .unwrap();
+        let sample = super::super::event::tests::sample;
+        read_events(&case, id, |_, each| {
+            each(&sample(
+                4625,
+                "2026-01-01T00:00:00Z",
+                "<Data Name='TargetUserName'>a</Data>",
+            ));
+            each(&sample(4624, "2026-01-02T00:00:00Z", ""));
+            each("rubbish");
+            None
+        })
+        .unwrap();
+        let item = &load(&case).unwrap().evidence[0];
+        assert_eq!(item.events, Some(2));
+        assert_eq!(item.first, Some(1_767_225_600_000));
+        assert_eq!(
+            item.problem.as_deref(),
+            Some("1 entries could not be understood.")
+        );
+        let rows = list_events(&case, id, 0).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.code).collect::<Vec<_>>(),
+            [4624, 4625]
+        );
+        assert!(
+            raw_event(&case, rows[0].id)
+                .unwrap()
+                .contains("<EventID>4624")
+        );
+        assert!(verify(&case).unwrap().history_intact);
+
+        // A collection that fails leaves nothing behind.
+        assert!(
+            collect(&case, "Bad.evtx", "made up", origin(), |to| {
+                fs::write(to, "half").unwrap();
+                Err("refused".into())
+            })
+            .is_err()
+        );
+        assert_eq!(verify(&case).unwrap().problems(), 0);
+
+        remove(&case, id, |path| {
+            fs::remove_file(path).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(list_events(&case, id, 0).unwrap().is_empty());
+        clear(&root, &case);
+    }
+
+    #[test]
+    fn a_case_from_the_first_version_is_upgraded() {
+        let root = scratch("upgrade");
+        let case = root.clone();
+        fs::create_dir(case.join(EVIDENCE)).unwrap();
+        let mut connection = Connection::open(case.join(DATABASE)).unwrap();
+        change(&mut connection, |transaction| {
+            transaction.execute_batch(SCHEMA)?;
+            transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+            transaction.pragma_update(None, "user_version", 1)?;
+            transaction.execute("INSERT INTO case_info VALUES ('Old', 1)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        drop(connection);
+        assert_eq!(load(&case).unwrap().name, "Old");
+        assert_eq!(load(&case).unwrap().evidence.len(), 0);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

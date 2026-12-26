@@ -357,7 +357,7 @@ pub(crate) mod tests {
     }
 
     // The commands the interface can call that never go online.
-    const OFFLINE_COMMANDS: [&str; 37] = [
+    const OFFLINE_COMMANDS: [&str; 41] = [
         "cancel_tls",
         "synced_folder",
         "create_case",
@@ -366,6 +366,10 @@ pub(crate) mod tests {
         "verify_case",
         "remove_evidence",
         "delete_case",
+        "collect_logs",
+        "read_events",
+        "list_events",
+        "show_event",
         "cancel_web_check",
         "preview_page",
         "check_file",

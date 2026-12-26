@@ -2,13 +2,18 @@
 // what was done. Everything stays in the case folder the user chose, and nothing is sent.
 //
 // case.rs      the case folder and its database, with no interface code
+// event.rs     reads the XML of one event and hides likely passwords
+// log.rs       exports and reads Windows event logs
 // this file    the commands, the Windows pickers and the Recycle Bin
 
 mod case;
+mod event;
+#[cfg(windows)]
+mod log;
 
 use std::path::{Path, PathBuf};
 
-use case::{Case, Origin, Verification};
+use case::{Case, Origin, Row, Verification};
 use serde::Serialize;
 
 use crate::finding::{Status, Verdict, count_of};
@@ -26,6 +31,46 @@ pub struct CaseCheck {
     pub view: CaseView,
     pub verdict: Verdict,
     pub result: Verification,
+}
+
+#[derive(Serialize)]
+pub struct Collected {
+    pub view: CaseView,
+    // The logs that could not be collected, and why.
+    pub problems: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct Field {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Serialize)]
+pub struct EventDetail {
+    pub fields: Vec<Field>,
+    // Whether any value was hidden.
+    pub hidden: bool,
+}
+
+fn detail(raw: &str, reveal: bool) -> EventDetail {
+    let mut hidden = false;
+    let fields = event::parse(raw)
+        .map(|found| found.fields)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, value)| {
+            let value = if reveal {
+                value
+            } else {
+                let shown = event::shown(&name, &value);
+                hidden |= shown != value;
+                shown
+            };
+            Field { name, value }
+        })
+        .collect();
+    EventDetail { fields, hidden }
 }
 
 // Whether a folder sits inside one of this account's OneDrive folders.
@@ -124,6 +169,17 @@ pub fn synced_folder(folder: String) -> bool {
     in_one_drive(Path::new(folder.trim()))
 }
 
+// Where evidence is being added from.
+#[cfg(windows)]
+fn origin(timezone: String, note: String) -> Origin {
+    Origin {
+        computer: std::env::var("COMPUTERNAME").unwrap_or_default(),
+        windows: crate::windows_security::reader::windows_version().unwrap_or_default(),
+        timezone,
+        note,
+    }
+}
+
 #[cfg(windows)]
 #[tauri::command]
 pub async fn create_case(parent: String, name: String) -> Result<CaseView, String> {
@@ -159,16 +215,82 @@ pub async fn add_evidence(
         if crate::integrity::scan::online_only(&metadata) {
             return Err("That file is only online. Download it first.".to_string());
         }
-        let origin = Origin {
-            computer: std::env::var("COMPUTERNAME").unwrap_or_default(),
-            windows: crate::windows_security::reader::windows_version().unwrap_or_default(),
-            timezone,
-            note,
-        };
-        case::add(&folder, &from, origin)?;
+        let is_log = from
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("evtx"));
+        let id = case::add(&folder, &from, origin(timezone, note))?;
+        if is_log {
+            case::read_events(&folder, id, log::read)?;
+        }
         view(&folder).map(Some)
     })
     .await
+}
+
+// Exports the chosen logs of this PC into the case and reads them.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn collect_logs(
+    folder: String,
+    logs: Vec<String>,
+    timezone: String,
+) -> Result<Collected, String> {
+    work(move || {
+        let folder = local(&folder)?;
+        let mut problems = Vec::new();
+        for id in &logs {
+            let source = log::source(id)?;
+            let original = format!("Windows log on this PC: {}", source.channel);
+            let collected = case::collect(
+                &folder,
+                source.file,
+                &original,
+                origin(timezone.clone(), String::new()),
+                |to| log::export(source.channel, to),
+            )
+            .and_then(|id| case::read_events(&folder, id, log::read));
+            if let Err(error) = collected {
+                problems.push(error);
+            }
+        }
+        Ok(Collected {
+            view: view(&folder)?,
+            problems,
+        })
+    })
+    .await
+}
+
+// Reads a log that was added but not read, such as after Tenax was stopped part way.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn read_events(folder: String, id: i64) -> Result<CaseView, String> {
+    work(move || {
+        let folder = local(&folder)?;
+        case::read_events(&folder, id, log::read)?;
+        view(&folder)
+    })
+    .await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn list_events(folder: String, id: i64, offset: usize) -> Result<Vec<Row>, String> {
+    work(move || {
+        let mut rows = case::list_events(&local(&folder)?, id, offset)?;
+        for row in &mut rows {
+            row.summary = event::hide(&row.summary);
+        }
+        Ok(rows)
+    })
+    .await
+}
+
+// The fields of one event. Likely passwords stay hidden unless the user asks to see them.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn show_event(folder: String, id: i64, reveal: bool) -> Result<EventDetail, String> {
+    work(move || Ok(detail(&case::raw_event(&local(&folder)?, id)?, reveal))).await
 }
 
 #[cfg(windows)]
@@ -236,6 +358,22 @@ mod unsupported {
     }
     #[tauri::command]
     pub async fn delete_case() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn collect_logs() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn read_events() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn list_events() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn show_event() -> Result<(), String> {
         Err(MESSAGE.to_string())
     }
 }

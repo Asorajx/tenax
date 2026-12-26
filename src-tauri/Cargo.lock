@@ -4781,6 +4781,7 @@ dependencies = [
  "mail-parser",
  "native-tls",
  "psl",
+ "quick-xml",
  "reqwest",
  "rusqlite",
  "schannel",

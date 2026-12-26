@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { SYNC_WARNING, when, type CaseView } from "../app/cases";
 import type { Tool } from "../app/tools";
 import CopyButton from "../components/CopyButton";
+import EventList from "../components/EventList";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 import "../styles/connections.css";
@@ -13,6 +14,16 @@ import "../styles/investigate.css";
    ========================= */
 
 const STATES = { unchanged: "Unchanged", changed: "Changed", missing: "Missing" };
+
+/* The ids must match LOGS in src-tauri/src/investigate/log.rs. */
+const LOGS = [
+  { id: "system", label: "System" },
+  { id: "powershell", label: "PowerShell" },
+  { id: "defender", label: "Microsoft Defender" },
+];
+
+/* Run as administrator, since Windows only lets an administrator read this log. */
+const EXPORT_SECURITY = 'wevtutil epl Security "$env:USERPROFILE\\Security.evtx"';
 
 /* It must match the CaseCheck struct in src-tauri/src/investigate/mod.rs. */
 interface CaseCheck {
@@ -42,12 +53,16 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
   const [note, setNote] = useState("");
   const [check, setCheck] = useState<CaseCheck | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
+  const [logs, setLogs] = useState(LOGS.map((log) => log.id));
+  const [problems, setProblems] = useState<string[]>([]);
+  const [showing, setShowing] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
   async function run(label: string, job: () => Promise<void>) {
     setBusy(label);
     setError("");
+    setProblems([]);
     try {
       await job();
     } catch (reason) {
@@ -126,7 +141,51 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
         </button>
       </div>
 
+      <fieldset className="case-logs" disabled={!!busy}>
+        <legend>Windows logs on this PC</legend>
+        {LOGS.map((log) => (
+          <label key={log.id}>
+            <input
+              type="checkbox"
+              checked={logs.includes(log.id)}
+              onChange={(event) => setLogs(event.target.checked ? [...logs, log.id] : logs.filter((id) => id !== log.id))}
+            />
+            {log.label}
+          </label>
+        ))}
+        <button
+          type="button"
+          className="button"
+          disabled={!logs.length}
+          onClick={() =>
+            run("Collecting…", async () => {
+              const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+              const next = await invoke<{ view: CaseView; problems: string[] }>("collect_logs", { folder, logs, timezone });
+              onOpenCase(next.view);
+              setProblems(next.problems);
+            })
+          }
+        >
+          Collect logs
+        </button>
+      </fieldset>
+
+      <details className="case-history">
+        <summary>Security log</summary>
+        <p className="connections-sub">Run in PowerShell as administrator, then add the file.</p>
+        <div className="case-hash">
+          <code>{EXPORT_SECURITY}</code>
+          <CopyButton text={EXPORT_SECURITY} ariaLabel="Copy export command" />
+        </div>
+      </details>
+
       {busy && <p role="status">{busy}</p>}
+
+      {problems.map((problem) => (
+        <div key={problem} className="notice" data-tone="error" role="alert">
+          {problem}
+        </div>
+      ))}
 
       {error && (
         <div className="notice" data-tone="error" role="alert">
@@ -161,6 +220,13 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
               <p className="connections-sub">
                 {size(item.size)} · added {when(item.added)}
               </p>
+              {item.events !== null && (
+                <p className="connections-sub">
+                  {item.events.toLocaleString()} events
+                  {item.first !== null && item.last !== null && ` · ${when(item.first / 1000)} to ${when(item.last / 1000)}`}
+                </p>
+              )}
+              {item.problem && <p className="notice">Incomplete. {item.problem}</p>}
               <div className="case-hash">
                 <code>SHA-256 {item.sha256}</code>
                 <CopyButton text={item.sha256} ariaLabel={`Copy fingerprint of ${item.name}`} />
@@ -191,6 +257,21 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
                 </dl>
               </details>
               <div className="message-places">
+                {item.events !== null && item.events > 0 && (
+                  <button type="button" className="button button-small" aria-expanded={showing === item.id} onClick={() => setShowing(showing === item.id ? null : item.id)}>
+                    {showing === item.id ? "Hide events" : "Show events"}
+                  </button>
+                )}
+                {item.events === null && item.name.toLowerCase().endsWith(".evtx") && (
+                  <button
+                    type="button"
+                    className="button button-small"
+                    disabled={!!busy}
+                    onClick={() => run("Reading…", async () => onOpenCase(await invoke<CaseView>("read_events", { folder, id: item.id })))}
+                  >
+                    Read events
+                  </button>
+                )}
                 {removing === item.id ? (
                   <>
                     <button
@@ -216,6 +297,7 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
                   </button>
                 )}
               </div>
+              {showing === item.id && item.events !== null && <EventList key={`${folder}-${item.id}`} folder={folder} evidence={item.id} total={item.events} />}
             </li>
           ))}
         </ul>

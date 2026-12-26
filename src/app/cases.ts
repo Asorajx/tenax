@@ -17,6 +17,10 @@ export interface Evidence {
   timezone: string;
   tenax: string;
   note: string;
+  events: number | null;
+  first: number | null;
+  last: number | null;
+  problem: string | null;
 }
 
 export interface CaseView {
