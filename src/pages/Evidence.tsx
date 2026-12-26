@@ -220,7 +220,7 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
               <p className="connections-sub">
                 {size(item.size)} · added {when(item.added)}
               </p>
-              {item.events !== null && (
+              {item.events !== null && !item.name.toLowerCase().endsWith(".eml") && (
                 <p className="connections-sub">
                   {item.events.toLocaleString()} events
                   {item.first !== null && item.last !== null && ` · ${when(item.first / 1000)} to ${when(item.last / 1000)}`}
@@ -259,17 +259,17 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
               <div className="message-places">
                 {item.events !== null && item.events > 0 && (
                   <button type="button" className="button button-small" aria-expanded={showing === item.id} onClick={() => setShowing(showing === item.id ? null : item.id)}>
-                    {showing === item.id ? "Hide events" : "Show events"}
+                    {item.name.toLowerCase().endsWith(".eml") ? (showing === item.id ? "Hide email" : "Show email") : showing === item.id ? "Hide events" : "Show events"}
                   </button>
                 )}
-                {item.events === null && item.name.toLowerCase().endsWith(".evtx") && (
+                {item.events === null && /\.(evtx|eml)$/i.test(item.name) && (
                   <button
                     type="button"
                     className="button button-small"
                     disabled={!!busy}
                     onClick={() => run("Reading…", async () => onOpenCase(await invoke<CaseView>("read_events", { folder, id: item.id })))}
                   >
-                    Read events
+                    {item.name.toLowerCase().endsWith(".eml") ? "Read email" : "Read events"}
                   </button>
                 )}
                 {removing === item.id ? (

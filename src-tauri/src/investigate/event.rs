@@ -233,6 +233,11 @@ pub fn summary(event: &Event) -> String {
             get(&["Action Name"])
         ),
         (5001, _) if defender => "Defender real-time protection was turned off".to_string(),
+        (0, "Email") => format!(
+            "Email from {}: {}",
+            get(&["Sender address", "From"]),
+            get(&["Subject"])
+        ),
         (4104, "Microsoft-Windows-PowerShell") => {
             format!("PowerShell script: {}", get(&["ScriptBlockText"]))
         }

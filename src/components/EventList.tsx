@@ -162,14 +162,14 @@ export default function EventList({ openCase, onOpenCase, filter, utc = false, c
               <summary className="case-event">
                 <span>{row.summary}</span>
                 <span className="connections-sub">
-                  {when(row.time / 1000, utc)} · Event {row.code}
+                  {when(row.time / 1000, utc)} · {row.code ? `Event ${row.code}` : "Sender's date"}
                   {counted ? ` · ${row.source}` : ""}
                   {openCase.marks.some((item) => item.event === row.id) ? " · Marked" : ""}
                   {LEVELS[row.level] ? ` · ${LEVELS[row.level]}` : ""}
                 </span>
               </summary>
               <p className="connections-sub">
-                {row.provider} · {row.computer}
+                {row.computer ? `${row.provider} · ${row.computer}` : row.provider}
               </p>
               {opened.includes(row.id) && (
                 <>

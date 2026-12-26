@@ -18,6 +18,7 @@ mod tests;
 pub(crate) use input::read as read_input;
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::email_scam::{self, findings::Card};
@@ -59,6 +60,86 @@ pub struct MessageReport {
     // Links beyond the most that are shown.
     pub unlisted: usize,
     pub files: Vec<Attached>,
+}
+
+// The most links and the most text of an email kept in a case.
+const CASE_LINKS: usize = 20;
+const CASE_TEXT: usize = 4000;
+
+// What Investigate keeps about a saved email.
+pub(crate) struct Facts {
+    // The sender's own date, in milliseconds since 1970. Anyone can write any date.
+    pub time: Option<i64>,
+    pub fields: Vec<(String, String)>,
+}
+
+pub(crate) fn facts(bytes: &[u8]) -> Result<Facts, String> {
+    let report = analyse(bytes)?;
+    let message = input::email(bytes)
+        .ok_or("That is not a saved email. Its headers, such as From and Date, are missing.")?;
+    let read = input::read(bytes)?;
+    let headers = read.headers.as_ref();
+
+    let mut fields: Vec<(String, String)> = Vec::new();
+    let mut add = |name: &str, value: &str| {
+        let value = value.trim();
+        if !value.is_empty() {
+            fields.push((name.to_string(), value.to_string()));
+        }
+    };
+    let address = |list: Option<mail_parser::AddressList>| {
+        list.and_then(|list| list.mailboxes().next())
+            .and_then(|mailbox| mailbox.address())
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    add("From", read.from.as_deref().unwrap_or_default());
+    add("Sender address", &address(message.from()));
+    add("Recipient address", &address(message.to()));
+    add("Subject", message.subject().unwrap_or_default());
+    for name in ["Date", "Reply-To", "Return-Path", "Message-ID"] {
+        let label = if name == "Date" {
+            "Date as written"
+        } else {
+            name
+        };
+        add(
+            label,
+            headers.and_then(|all| all.first(name)).unwrap_or_default(),
+        );
+    }
+    let scan = email_scam::scan(&read.source);
+    for item in scan.links.items.iter().take(CASE_LINKS) {
+        add("Link", &item.url);
+    }
+    for file in input::files(&message).iter().take(MAX_FILES) {
+        let fingerprint: String = Sha256::digest(&file.bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        add(
+            "Attachment",
+            &format!(
+                "{} · {} · SHA-256 {fingerprint}",
+                file.name,
+                size(file.bytes.len())
+            ),
+        );
+    }
+    let text: String = scan.content.readable.chars().take(CASE_TEXT).collect();
+    add("Text", &text);
+    // These are Tenax's own judgement, so they are named apart from what the email says.
+    add("Suggested by Tenax", &report.verdict.headline);
+    for finding in &report.findings {
+        if matches!(finding.status, Status::Risk | Status::Warning) {
+            add(&format!("Suggested: {}", finding.title), &finding.summary);
+        }
+    }
+
+    Ok(Facts {
+        time: message.date().map(|date| date.to_timestamp() * 1000),
+        fields,
+    })
 }
 
 // Called from the interface with invoke("check_message", bytes).

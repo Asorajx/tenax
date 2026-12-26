@@ -121,16 +121,23 @@ pub fn html(report: &Report) -> String {
     written(&mut out, "Conclusion", &case.conclusion);
     written(&mut out, "Notes", &case.notes);
 
-    out.push_str("<h2>Marked events</h2><p class=\"quiet\">What the logs recorded. A log can be wrong or incomplete.</p>");
+    out.push_str("<h2>Marked events</h2><p class=\"quiet\">What the evidence says. A log can be wrong or incomplete, and an email's sender can write anything.</p>");
     if report.marked.is_empty() {
         out.push_str("<p>None marked.</p>");
     }
     for item in &report.marked {
         let _ = write!(out, "<h3>{}</h3><dl>", text(&item.summary));
-        row(&mut out, "Time", &date(item.time));
-        row(&mut out, "Event", &item.code.to_string());
+        // Only an email has no event number, and its time is the sender's claim.
+        if item.code == 0 {
+            row(&mut out, "Sender's date", &date(item.time));
+        } else {
+            row(&mut out, "Time", &date(item.time));
+            row(&mut out, "Event", &item.code.to_string());
+        }
         row(&mut out, "Source", &item.source);
-        row(&mut out, "Computer", &item.computer);
+        if !item.computer.is_empty() {
+            row(&mut out, "Computer", &item.computer);
+        }
         if !item.note.is_empty() {
             row(&mut out, "Your note", &item.note);
         }

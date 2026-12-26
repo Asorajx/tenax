@@ -696,8 +696,8 @@ pub fn read_events(
                 found.level,
                 found.channel,
                 found.computer,
-                found.field(&["SubjectUserName", "User"]),
-                found.field(&["TargetUserName"]),
+                found.field(&["SubjectUserName", "User", "Sender address"]),
+                found.field(&["TargetUserName", "Recipient address"]),
                 found.field(&["IpAddress"]),
                 found.field(&["NewProcessName", "ProcessName"]),
                 found.field(&["ImagePath", "ServiceFileName", "Path"]),
@@ -743,7 +743,11 @@ pub fn read_events(
         record(
             transaction,
             "Events read",
-            &format!("{} · {count} events{state}", item.name),
+            &format!(
+                "{} · {}{state}",
+                item.name,
+                crate::finding::count_of(count, "event")
+            ),
         )
     })
 }

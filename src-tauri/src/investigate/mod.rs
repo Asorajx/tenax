@@ -3,6 +3,7 @@
 //
 // case.rs      the case folder and its database, with no interface code
 // detect.rs    the detection rules
+// email.rs     reads a saved email
 // event.rs     reads the XML of one event and hides likely passwords
 // log.rs       exports and reads Windows event logs
 // report.rs    writes the report
@@ -10,6 +11,7 @@
 
 mod case;
 mod detect;
+mod email;
 mod event;
 #[cfg(windows)]
 mod log;
@@ -173,6 +175,22 @@ pub fn synced_folder(folder: String) -> bool {
     in_one_drive(Path::new(folder.trim()))
 }
 
+// Whether a file is one Tenax can read events from.
+#[cfg(windows)]
+fn has_extension(path: &Path, wanted: &str) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted))
+}
+
+#[cfg(windows)]
+fn read(path: &Path, each: &mut dyn FnMut(&str) -> bool) -> Option<String> {
+    if has_extension(path, "eml") {
+        email::read(path, each)
+    } else {
+        log::read(path, each)
+    }
+}
+
 // Where evidence is being added from.
 #[cfg(windows)]
 fn origin(timezone: String, note: String) -> Origin {
@@ -219,12 +237,10 @@ pub async fn add_evidence(
         if crate::integrity::scan::online_only(&metadata) {
             return Err("That file is only online. Download it first.".to_string());
         }
-        let is_log = from
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("evtx"));
+        let readable = has_extension(&from, "evtx") || has_extension(&from, "eml");
         let id = case::add(&folder, &from, origin(timezone, note))?;
-        if is_log {
-            case::read_events(&folder, id, log::read)?;
+        if readable {
+            case::read_events(&folder, id, read)?;
         }
         view(&folder).map(Some)
     })
@@ -271,7 +287,7 @@ pub async fn collect_logs(
 pub async fn read_events(folder: String, id: i64) -> Result<CaseView, String> {
     work(move || {
         let folder = local(&folder)?;
-        case::read_events(&folder, id, log::read)?;
+        case::read_events(&folder, id, read)?;
         view(&folder)
     })
     .await
