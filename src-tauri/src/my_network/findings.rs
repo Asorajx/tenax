@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 use super::{Adapter, Device, Facts, Kind, Neighbour, Proxy, Seen, Wifi};
 use crate::finding::{Detail, Finding, Status, Verdict, count_of, detail};
+use crate::ip_info::address::classify;
 use crate::ip_info::external::printable;
 
 const MAX_DEVICES: usize = 256;
@@ -237,6 +238,21 @@ fn devices(adapters: &[Adapter], neighbours: &[Neighbour]) -> Vec<Device> {
                 .and_then(|a| a.parse::<IpAddr>().ok()),
         )
     });
+    found
+}
+
+// DNS servers that are public addresses, which IP Information can say something about.
+pub fn public_dns(facts: &Facts) -> Vec<String> {
+    let mut found: Vec<String> = facts
+        .adapters
+        .iter()
+        .flatten()
+        .flat_map(|adapter| &adapter.dns)
+        .filter(|server| classify(**server).scope.external())
+        .map(IpAddr::to_string)
+        .collect();
+    found.sort();
+    found.dedup();
     found
 }
 

@@ -77,6 +77,16 @@ fn an_ordinary_home_network_has_no_warnings() {
 }
 
 #[test]
+fn only_public_dns_servers_are_offered_for_a_lookup() {
+    let mut facts = facts();
+    assert!(super::findings::public_dns(&facts).is_empty());
+    let mut first = adapter();
+    first.dns = vec![ip("192.168.1.1"), ip("9.9.9.9"), ip("fe80::1")];
+    facts.adapters = Ok(vec![first.clone(), first]);
+    assert_eq!(super::findings::public_dns(&facts), ["9.9.9.9"]);
+}
+
+#[test]
 fn leaves_out_group_addresses_and_other_connections() {
     let mut facts = facts();
     let mut multicast = neighbour("224.0.0.22", 3);
@@ -196,6 +206,7 @@ fn writes_a_sample_report() {
         verdict,
         findings,
         devices,
+        public_dns: super::findings::public_dns(&facts),
     };
     std::fs::write(path, serde_json::to_string(&report).unwrap()).unwrap();
 }

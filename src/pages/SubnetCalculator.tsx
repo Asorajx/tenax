@@ -67,10 +67,26 @@ function pairs(node: Node, found = new Map<string, Block>()): Map<string, Block>
 }
 
 /* Every answer is worked out on this PC, so it follows what is typed with no button to press. */
-export default function SubnetCalculator({ tool }: { tool: Tool }) {
+interface SubnetProps {
+  tool: Tool;
+  /* An address and prefix sent from My Network. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
+}
+
+export default function SubnetCalculator({ tool, handoff, onHandoffUsed }: SubnetProps) {
   const [input, setInput] = useState("");
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState("");
+
+  /* The same handoff is never handled twice. The same input changes nothing. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    setInput(handoff.value);
+    onHandoffUsed();
+  }, [handoff]);
 
   /* Only the answer to the newest input is shown. */
   const latest = useRef(0);

@@ -58,7 +58,8 @@ export default function DnsLookup({ tool, handoff, onHandoffUsed, onSend }: DnsL
   useEffect(() => {
     if (!handoff || handled.current === handoff) return;
     handled.current = handoff;
-    changeDomain(handoff.value);
+    /* The same name keeps the results already here. */
+    if (handoff.value.toLowerCase() !== domain.trim().toLowerCase()) changeDomain(handoff.value);
     onHandoffUsed();
   }, [handoff]);
 
@@ -132,6 +133,9 @@ export default function DnsLookup({ tool, handoff, onHandoffUsed, onSend }: DnsL
           <div className="message-places">
             <button type="button" className="button button-small" onClick={() => onSend("tls-check", report.name)}>
               TLS Certificate
+            </button>
+            <button type="button" className="button button-small" onClick={() => onSend("web-check", report.name)}>
+              Website Security
             </button>
           </div>
           {/* The addresses and mail servers are the answers most often wanted, so they start open. */}

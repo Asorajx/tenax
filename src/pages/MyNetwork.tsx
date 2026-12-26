@@ -2,7 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
-import FindingCard, { type Finding } from "../components/Finding";
+import FindingCard, { type Finding, type FindingDetail } from "../components/Finding";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 import "../styles/my-network.css";
@@ -31,7 +31,11 @@ interface NetworkReport {
   verdict: Verdict;
   findings: Finding[];
   devices: Device[];
+  /* The DNS servers that are public addresses. */
+  public_dns: string[];
 }
+
+type Send = (tool: string, value: string) => void;
 
 const VIEWS = ["Overview", "Devices", "Map"] as const;
 type View = (typeof VIEWS)[number];
@@ -39,12 +43,27 @@ type View = (typeof VIEWS)[number];
 type CheckState = "idle" | "loading" | "done" | "error";
 
 /* Nothing is read until the button is pressed. */
-export default function MyNetwork({ tool }: { tool: Tool }) {
+export default function MyNetwork({ tool, onSend }: { tool: Tool; onSend: Send }) {
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<NetworkReport | null>(null);
   const [view, setView] = useState<View>("Overview");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
+
+  /* This PC's addresses can be opened in Subnet Calculator, and public DNS servers in IP */
+  /* Information. Link-local addresses say nothing about the network. */
+  function rowAction(finding: string) {
+    return ({ value }: FindingDetail) => {
+      if (finding === "addresses" && value.includes("/") && !value.startsWith("fe80")) {
+        return { label: "Subnet Calculator", onClick: () => onSend("subnet-calc", value) };
+      }
+      const server = value.split(" ")[0];
+      if (finding === "dns" && report?.public_dns.includes(server)) {
+        return { label: "IP Information", onClick: () => onSend("ip-info", server) };
+      }
+      return null;
+    };
+  }
 
   async function read() {
     setState("loading");
@@ -88,12 +107,12 @@ export default function MyNetwork({ tool }: { tool: Tool }) {
           {view === "Overview" && (
             <div className="findings">
               {report.findings.map((finding) => (
-                <FindingCard key={finding.id} finding={finding} />
+                <FindingCard key={finding.id} finding={finding} rowAction={rowAction(finding.id)} />
               ))}
             </div>
           )}
-          {view === "Devices" && <Devices devices={report.devices} />}
-          {view === "Map" && <NetworkMap devices={report.devices} />}
+          {view === "Devices" && <Devices devices={report.devices} onSend={onSend} />}
+          {view === "Map" && <NetworkMap devices={report.devices} onSend={onSend} />}
 
           <ActivityLog
             title="My Network"
@@ -112,7 +131,8 @@ export default function MyNetwork({ tool }: { tool: Tool }) {
    Devices
    ========================= */
 
-function DeviceDetails({ device }: { device: Device }) {
+function DeviceDetails({ device, onSend }: { device: Device; onSend: Send }) {
+  const address = device.addresses.find((candidate) => !candidate.startsWith("fe80"));
   return (
     <>
       <span className="network-device-name">
@@ -124,11 +144,16 @@ function DeviceDetails({ device }: { device: Device }) {
         {device.mac && `${device.mac} · `}
         {device.connection} · {device.seen}
       </span>
+      {!device.this_pc && address && (
+        <button type="button" className="button button-small network-send" onClick={() => onSend("ip-info", address)}>
+          IP Information
+        </button>
+      )}
     </>
   );
 }
 
-function Devices({ devices }: { devices: Device[] }) {
+function Devices({ devices, onSend }: { devices: Device[]; onSend: Send }) {
   return (
     <>
       <p className="network-note">
@@ -137,7 +162,7 @@ function Devices({ devices }: { devices: Device[] }) {
       <ul className="network-devices">
         {devices.map((device) => (
           <li key={`${device.connection}-${device.mac}-${device.this_pc}`}>
-            <DeviceDetails device={device} />
+            <DeviceDetails device={device} onSend={onSend} />
           </li>
         ))}
       </ul>
@@ -151,7 +176,7 @@ function Devices({ devices }: { devices: Device[] }) {
 
 /* The router, then everything on its network in one box, so no device looks plugged into another. */
 /* A solid outline or line is what Windows reports, and a dashed one is assumed. */
-function NetworkMap({ devices }: { devices: Device[] }) {
+function NetworkMap({ devices, onSend }: { devices: Device[]; onSend: Send }) {
   const [selected, setSelected] = useState<Device | null>(null);
   const router = devices.find((device) => device.router);
   const others = devices.filter((device) => device.main && !device.router);
@@ -196,7 +221,7 @@ function NetworkMap({ devices }: { devices: Device[] }) {
       </p>
       {selected && (
         <div className="network-selected" role="status">
-          <DeviceDetails device={selected} />
+          <DeviceDetails device={selected} onSend={onSend} />
         </div>
       )}
     </>

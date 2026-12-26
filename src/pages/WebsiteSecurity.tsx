@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
@@ -26,11 +26,14 @@ type CheckState = "idle" | "confirm" | "loading" | "done" | "error";
 interface WebsiteSecurityProps {
   tool: Tool;
   onSend: (tool: string, value: string) => void;
+  /* A website sent from another Network tool. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
 }
 
 /* A check only ever runs when a button is pressed. A specific page is shown first, exactly as */
 /* it would be sent, and only sent once that is confirmed. */
-export default function WebsiteSecurity({ tool, onSend }: WebsiteSecurityProps) {
+export default function WebsiteSecurity({ tool, handoff, onHandoffUsed, onSend }: WebsiteSecurityProps) {
   const { enabled } = useNetwork();
   const [address, setAddress] = useState("");
   const [page, setPage] = useState(false);
@@ -49,6 +52,20 @@ export default function WebsiteSecurity({ tool, onSend }: WebsiteSecurityProps) 
     if (state === "loading") void invoke("cancel_web_check");
     setState("idle");
   }
+
+  /* A website sent here only fills the box, and Check still has to be pressed. The same one */
+  /* keeps the results already here. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    if (page || handoff.value.toLowerCase() !== address.trim().toLowerCase()) {
+      setAddress(handoff.value);
+      setPage(false);
+      reset();
+    }
+    onHandoffUsed();
+  }, [handoff]);
 
   function fail(reason: unknown) {
     setError(String(reason));

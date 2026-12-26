@@ -27,6 +27,10 @@
   border-bottom: 1px solid var(--border);
 }
 
+.network-send {
+  align-self: flex-start;
+}
+
 .network-device-name {
   display: flex;
   align-items: center;

@@ -66,7 +66,8 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
   useEffect(() => {
     if (!handoff || handled.current === handoff) return;
     handled.current = handoff;
-    changeHost(handoff.value);
+    /* The same name keeps the results already here. */
+    if (handoff.value.toLowerCase() !== host.trim().toLowerCase()) changeHost(handoff.value);
     onHandoffUsed();
   }, [handoff]);
 
@@ -144,6 +145,11 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
             {report.host && (
               <button type="button" className="button button-small" onClick={() => onSend("dns-lookup", report.host!)}>
                 DNS Lookup
+              </button>
+            )}
+            {report.host && (
+              <button type="button" className="button button-small" onClick={() => onSend("web-check", report.host!)}>
+                Website Security
               </button>
             )}
             {report.address && (

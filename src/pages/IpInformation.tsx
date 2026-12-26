@@ -128,8 +128,11 @@ export default function IpInformation({ tool, handoff, onHandoffUsed }: IpInform
   useEffect(() => {
     if (!handoff || handled.current === handoff) return;
     handled.current = handoff;
-    changeAddress(handoff.value);
-    void inspect(handoff.value);
+    /* The same address keeps its results, including any lookups already made. */
+    if (handoff.value !== address.trim() || state === "idle" || state === "error") {
+      changeAddress(handoff.value);
+      void inspect(handoff.value);
+    }
     onHandoffUsed();
   }, [handoff]);
 

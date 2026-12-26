@@ -27,11 +27,12 @@ interface UrlCheckerProps {
   /* how the address is written, so nothing is opened or sent anywhere. */
   handoff: { value: string } | null;
   onHandoffUsed: () => void;
+  onSend: (tool: string, value: string) => void;
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
 
-export default function UrlChecker({ tool, handoff, onHandoffUsed }: UrlCheckerProps) {
+export default function UrlChecker({ tool, handoff, onHandoffUsed, onSend }: UrlCheckerProps) {
   const [url, setUrl] = useState("");
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<UrlReport | null>(null);
@@ -67,8 +68,11 @@ export default function UrlChecker({ tool, handoff, onHandoffUsed }: UrlCheckerP
   useEffect(() => {
     if (!handoff || handled.current === handoff) return;
     handled.current = handoff;
-    setUrl(handoff.value);
-    check(handoff.value);
+    /* The same address keeps the results already here. */
+    if (handoff.value !== url || state === "idle" || state === "error") {
+      setUrl(handoff.value);
+      check(handoff.value);
+    }
     onHandoffUsed();
   }, [handoff, onHandoffUsed]);
 
@@ -85,6 +89,11 @@ export default function UrlChecker({ tool, handoff, onHandoffUsed }: UrlCheckerP
     if (!url.trim() || state === "loading") return;
     check(url);
   }
+
+  /* Only the host name is passed on, never the path or anything after it. A numeric address or */
+  /* a name with no dot has nothing to look up. */
+  const host = report?.breakdown?.host ?? "";
+  const lookable = host.includes(".") && !host.startsWith("[") && !/^[\d.]+$/.test(host);
 
   return (
     <ToolPage tool={tool} info={<p>{tool.privacy}</p>}>
@@ -127,6 +136,19 @@ export default function UrlChecker({ tool, handoff, onHandoffUsed }: UrlCheckerP
         <>
           <VerdictBlock verdict={report.verdict} />
           <LinkResult breakdown={report.breakdown} findings={report.findings} />
+          {lookable && (
+            <>
+              <div className="message-places">
+                <button type="button" className="button button-small" onClick={() => onSend("dns-lookup", host)}>
+                  DNS Lookup
+                </button>
+              </div>
+              <p className="network-note">
+                Looking up a name tells your DNS server, and may tell the site's owner someone looked. Tenax does not
+                visit the site.
+              </p>
+            </>
+          )}
           <ActivityLog
             title="URL Checker"
             findings={report.findings}

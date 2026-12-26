@@ -148,6 +148,7 @@ export default function App() {
           tool={tool}
           handoff={handoff?.tool === "url-check" ? handoff : null}
           onHandoffUsed={clearHandoff}
+          onSend={sendTo}
         />
       );
     }
@@ -184,10 +185,25 @@ export default function App() {
       );
     }
     if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;
-    if (tool?.id === "my-network") return <MyNetwork tool={tool} />;
-    if (tool?.id === "subnet-calc") return <SubnetCalculator tool={tool} />;
+    if (tool?.id === "my-network") return <MyNetwork tool={tool} onSend={sendTo} />;
+    if (tool?.id === "subnet-calc") {
+      return (
+        <SubnetCalculator
+          tool={tool}
+          handoff={handoff?.tool === "subnet-calc" ? handoff : null}
+          onHandoffUsed={clearHandoff}
+        />
+      );
+    }
     if (tool?.id === "web-check") {
-      return <WebsiteSecurity tool={tool} onSend={sendTo} />;
+      return (
+        <WebsiteSecurity
+          tool={tool}
+          handoff={handoff?.tool === "web-check" ? handoff : null}
+          onHandoffUsed={clearHandoff}
+          onSend={sendTo}
+        />
+      );
     }
     if (tool?.id === "message-check" || tool?.id === "file-check") {
       const Checker = tool.id === "message-check" ? MessageChecker : FileChecker;

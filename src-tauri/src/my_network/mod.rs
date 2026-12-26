@@ -108,6 +108,7 @@ pub struct NetworkReport {
     pub verdict: Verdict,
     pub findings: Vec<Finding>,
     pub devices: Vec<Device>,
+    pub public_dns: Vec<String>,
 }
 
 // Called from the interface with invoke("check_my_network").
@@ -124,6 +125,7 @@ pub async fn check_my_network() -> Result<NetworkReport, String> {
             verdict,
             findings,
             devices,
+            public_dns: findings::public_dns(&facts),
         }
     })
     .await
