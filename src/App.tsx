@@ -16,6 +16,7 @@ import PasswordStrength from "./pages/PasswordStrength";
 import QrChecker from "./pages/QrChecker";
 import Settings from "./pages/Settings";
 import UrlChecker from "./pages/UrlChecker";
+import WebsiteSecurity from "./pages/WebsiteSecurity";
 import WindowsSecurity from "./pages/WindowsSecurity";
 
 /* =========================
@@ -178,6 +179,9 @@ export default function App() {
           onSend={sendTo}
         />
       );
+    }
+    if (tool?.id === "web-check") {
+      return <WebsiteSecurity tool={tool} onSend={sendTo} />;
     }
     if (tool?.id === "message-check" || tool?.id === "file-check") {
       const Checker = tool.id === "message-check" ? MessageChecker : FileChecker;

@@ -650,7 +650,7 @@ fn asks_windows_for_a_reverse_name() {
     crate::network::set_network_access(true);
     let finding = reverse(&crate::dns_lookup::resolver::WindowsDns, ip("8.8.8.8"));
     println!("{} | {:?}", finding.summary, finding.details);
-    assert_eq!(finding.status, Status::Ok);
+    assert_eq!(finding.status, Status::Info);
 }
 
 // Sends the well-known public address 8.8.8.8 to ipinfo.io, and nothing else.

@@ -46,30 +46,41 @@ pub fn require() -> Result<(), String> {
 // Runs a task that uses the network, but only while the switch stays on. If it is turned off first,
 // the task is dropped where it stands and this returns an error.
 pub async fn run<T>(task: impl Future<Output = T>) -> Result<T, String> {
+    run_unless(|| None, task).await
+}
+
+// The same, and the task is also dropped once `stop` gives a reason. Call wake_waiting after
+// changing what `stop` looks at, so it is noticed at once.
+pub async fn run_unless<T>(
+    stop: impl Fn() -> Option<String> + Send + Unpin,
+    task: impl Future<Output = T>,
+) -> Result<T, String> {
     require()?;
     Cancellable {
         task: Box::pin(task),
+        stop,
         began: TURNED_OFF.load(Ordering::SeqCst),
         slot: Arc::new(Mutex::new(None)),
     }
     .await
 }
 
-struct Cancellable<F> {
+struct Cancellable<F, S> {
     task: Pin<Box<F>>,
+    stop: S,
     // How many times the switch had been turned off when the task began.
     began: u64,
     // Where this task leaves its waker, so turning the switch off can wake it.
     slot: Arc<Mutex<Option<Waker>>>,
 }
 
-impl<F> Cancellable<F> {
+impl<F, S> Cancellable<F, S> {
     fn cancelled(&self) -> bool {
         !ENABLED.load(Ordering::SeqCst) || TURNED_OFF.load(Ordering::SeqCst) != self.began
     }
 }
 
-impl<F: Future> Future for Cancellable<F> {
+impl<F: Future, S: Fn() -> Option<String> + Unpin> Future for Cancellable<F, S> {
     type Output = Result<F::Output, String>;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
@@ -92,6 +103,9 @@ impl<F: Future> Future for Cancellable<F> {
         if self.cancelled() {
             return Poll::Ready(Err(CANCELLED_MESSAGE.to_string()));
         }
+        if let Some(reason) = (self.stop)() {
+            return Poll::Ready(Err(reason));
+        }
         match self.task.as_mut().poll(context) {
             Poll::Ready(value) => Poll::Ready(Ok(value)),
             Poll::Pending => Poll::Pending,
@@ -106,17 +120,22 @@ fn set(enabled: bool) {
     }
     ENABLED.store(enabled, Ordering::SeqCst);
     if !enabled {
-        let waiting = WAITING
+        wake_waiting();
+    }
+}
+
+// Wakes everything that is waiting, so it can see whether it should stop.
+pub fn wake_waiting() {
+    let waiting = WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for slot in waiting.iter().filter_map(Weak::upgrade) {
+        if let Some(waker) = slot
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for slot in waiting.iter().filter_map(Weak::upgrade) {
-            if let Some(waker) = slot
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take()
-            {
-                waker.wake();
-            }
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            waker.wake();
         }
     }
 }
@@ -135,7 +154,7 @@ pub fn network_access() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -143,7 +162,7 @@ mod tests {
     use super::*;
 
     // The switch is shared by the whole process, so the tests that change it take turns.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     fn turn(enabled: bool) {
         set(enabled);
@@ -296,12 +315,13 @@ mod tests {
 
     // The only files that may contain code that reaches outside this PC. If a new file needs to,
     // it must be added here on purpose, and be put behind the switch.
-    const NETWORK_FILES: [&str; 5] = [
+    const NETWORK_FILES: [&str; 6] = [
         "breached_passwords/lookup.rs",
         "dns_lookup/resolver.rs",
         "ip_info/external.rs",
         "tls_check/mod.rs",
         "tls_check/session.rs",
+        "web_check/fetch.rs",
     ];
 
     // What reaches outside this PC: web requests, sockets, name lookups and Windows DNS.
@@ -335,8 +355,10 @@ mod tests {
     }
 
     // The commands the interface can call that never go online.
-    const OFFLINE_COMMANDS: [&str; 12] = [
+    const OFFLINE_COMMANDS: [&str; 14] = [
         "cancel_tls",
+        "cancel_web_check",
+        "preview_page",
         "check_file",
         "check_message",
         "choose_file",
@@ -397,6 +419,8 @@ mod tests {
         };
         // Web requests are wrapped so they are dropped when the switch goes off.
         assert!(text("breached_passwords/mod.rs").contains("network::run(lookup::run("));
+        assert!(text("web_check/mod.rs").contains("network::run_unless("));
+        assert!(text("web_check/fetch.rs").contains("network::require()"));
         assert!(text("ip_info/mod.rs").contains("network::run(external::fetch("));
         // Windows' DNS client, handshakes and name lookups refuse to start a new step.
         assert!(text("dns_lookup/resolver.rs").contains("network::require()"));

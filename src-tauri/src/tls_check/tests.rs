@@ -1037,7 +1037,11 @@ fn checks_real_servers() {
         ),
         ("nothing.invalid", "The server could not be found."),
     ] {
-        let report = run(&windows(), host, unix_now()).unwrap();
+        // The test sites sometimes do not answer, so a failed connection is tried again.
+        let report = (0..3)
+            .map(|_| run(&windows(), host, unix_now()).unwrap())
+            .find(|report| report.verdict.headline != "Could not connect to the server.")
+            .unwrap_or_else(|| panic!("{host} did not answer"));
         println!(
             "{host}: {} | {}",
             report.verdict.headline,

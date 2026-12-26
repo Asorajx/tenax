@@ -26,7 +26,7 @@ mod findings;
 mod hello;
 mod problems;
 mod session;
-mod target;
+pub(crate) mod target;
 
 #[cfg(test)]
 mod fixtures;

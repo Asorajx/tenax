@@ -12,6 +12,7 @@ mod network;
 mod qr_scam;
 mod tls_check;
 mod url_check;
+mod web_check;
 mod windows_security;
 
 // The window starts hidden, so the interface can choose its look before it appears. If the interface
@@ -53,6 +54,9 @@ pub fn run() {
             network::set_network_access,
             qr_scam::check_qr,
             url_check::check_url,
+            web_check::cancel_web_check,
+            web_check::check_website,
+            web_check::preview_page,
             windows_security::check_windows_security,
             windows_security::settings::open_settings
         ])

@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   FileBadge,
   FileSearch,
   Globe,
@@ -136,6 +137,16 @@ export const TOOL_GROUPS: ToolGroup[] = [
         summary: "Check a site's certificate and see what is wrong with it, if anything.",
         privacy: "Connects to the site you enter, on port 443, and only makes a secure handshake. It sends no web request and follows no redirects. The server name is looked up through this PC's DNS server, and the site can see this PC's internet address, as any website can. To check the certificate and whether it has been revoked, Windows may contact certificate authorities and their revocation services, which can see this PC's internet address. A request Windows has already started may finish after you cancel or turn network access off, and its result is thrown away.",
         limits: "Describes the certificate and one connection, not every version or cipher suite the server accepts. A revocation answer may be a recent one Windows kept. A trusted certificate does not establish website safety.",
+        network: "required",
+        ready: true,
+      },
+      {
+        id: "web-check",
+        label: "Website Security",
+        icon: AppWindow,
+        summary: "See which security settings a website sends to browsers.",
+        privacy: "Sends ordinary web requests to the site you enter: its home page over http and https, and the https page once more naming a made-up website. Redirects are followed and checked. A specific page is sent only after you confirm it. The site sees this PC's internet address and that Tenax asked. No cookies or sign-in are sent, cookies are not kept and their values are not shown, and nothing the page refers to is loaded. Windows may also contact certificate authorities.",
+        limits: "Reads the settings of one page without signing in. It does not test for weaknesses, run scripts or follow links, and settings can differ between pages. A site may answer Tenax differently from a browser. Only public websites on ports 80 and 443 can be checked, and a system proxy is not used.",
         network: "required",
         ready: true,
       },
