@@ -12,7 +12,7 @@
   gap: var(--space-2);
 }
 
-.connections-filters input,
+.connections-filters > input,
 .connections-filters select {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-strong);
@@ -22,14 +22,33 @@
   font: inherit;
 }
 
-.connections-filters input {
+.connections-filters > input {
   flex: 1 1 220px;
 }
 
-.connections-filters input:focus-visible,
+.connections-filters > input:focus-visible,
 .connections-filters select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.startup-hide {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+/* One entry in an access list. */
+.permission {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.permission .connections-sub {
+  grid-column: 1 / -1;
 }
 
 .connections-count,

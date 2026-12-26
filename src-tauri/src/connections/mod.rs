@@ -9,7 +9,7 @@
 
 mod findings;
 #[cfg(windows)]
-mod reader;
+pub(crate) mod reader;
 
 #[cfg(test)]
 mod tests;

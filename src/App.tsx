@@ -16,6 +16,8 @@ import TlsCertificate from "./pages/TlsCertificate";
 import HomeMinimal from "./pages/HomeMinimal";
 import PasswordCheck from "./pages/PasswordCheck";
 import PasswordGenerator from "./pages/PasswordGenerator";
+import Permissions from "./pages/Permissions";
+import StartupItems from "./pages/StartupItems";
 import QrChecker from "./pages/QrChecker";
 import Settings from "./pages/Settings";
 import UrlChecker from "./pages/UrlChecker";
@@ -219,6 +221,8 @@ export default function App() {
     }
     if (tool?.id === "password-check") return <PasswordCheck tool={tool} active={id === page} />;
     if (tool?.id === "password-generator") return <PasswordGenerator tool={tool} active={id === page} />;
+    if (tool?.id === "startup-items") return <StartupItems tool={tool} />;
+    if (tool?.id === "permissions") return <Permissions tool={tool} />;
     if (tool?.id === "windows-security") return <WindowsSecurity tool={tool} focus={focusFinding} onFocused={clearFocusFinding} />;
     return null;
   }

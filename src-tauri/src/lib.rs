@@ -11,9 +11,11 @@ mod ip_info;
 mod message_check;
 mod my_network;
 mod network;
+mod permissions;
 mod qr_scam;
 #[cfg(windows)]
 mod secret_clipboard;
+mod startup_items;
 mod subnet;
 mod tls_check;
 mod url_check;
@@ -58,6 +60,9 @@ pub fn run() {
             network::network_access,
             network::set_network_access,
             qr_scam::check_qr,
+            permissions::check_permissions,
+            permissions::choose_folder,
+            startup_items::check_startup,
             secret_clipboard::copy_secret,
             url_check::check_url,
             connections::check_connections,
