@@ -7,10 +7,12 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rusqlite::types::Value;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+    params_from_iter,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::event;
@@ -65,7 +67,6 @@ CREATE TABLE events (
     summary TEXT NOT NULL, raw TEXT NOT NULL
 );
 CREATE INDEX events_order ON events (evidence, time, record);
-CREATE INDEX events_time ON events (time);
 CREATE INDEX events_code ON events (code);
 ";
 
@@ -109,6 +110,32 @@ pub struct Row {
     pub provider: String,
     pub computer: String,
     pub summary: String,
+    // The name of the evidence it came from.
+    pub source: String,
+}
+
+#[derive(Serialize)]
+pub struct Page {
+    pub rows: Vec<Row>,
+    // How many events match, on all pages.
+    pub total: usize,
+}
+
+// What to look for. Anything left empty matches every event.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Filter {
+    // Times in milliseconds since 1970, both included.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub evidence: Option<i64>,
+    pub code: Option<u32>,
+    // Matches the account that acted or the one acted on.
+    pub user: String,
+    pub address: String,
+    // Matches anywhere in the summary or in what was recorded.
+    pub text: String,
+    pub oldest_first: bool,
 }
 
 #[derive(Serialize)]
@@ -296,6 +323,10 @@ fn connect(folder: &Path) -> Result<Connection, String> {
             transaction.pragma_update(None, "user_version", VERSION)
         })?;
     }
+    // Lets the timeline be read in order without sorting every event.
+    connection
+        .execute_batch("CREATE INDEX IF NOT EXISTS events_timeline ON events (time, record)")
+        .map_err(database)?;
     Ok(connection)
 }
 
@@ -641,17 +672,93 @@ pub fn read_events(
     })
 }
 
-// One page of a log's events, newest first.
-pub fn list_events(folder: &Path, id: i64, offset: usize) -> Result<Vec<Row>, String> {
+// A pattern for "contains this", with the signs that mean something to LIKE taken literally.
+fn contains(text: &str) -> String {
+    let text = text
+        .replace('\\', r"\\")
+        .replace('%', r"\%")
+        .replace('_', r"\_");
+    format!("%{text}%")
+}
+
+// The conditions for a filter and the values they need.
+fn conditions(filter: &Filter) -> (String, Vec<Value>) {
+    let mut sql = String::from("1");
+    let mut values: Vec<Value> = Vec::new();
+    // Every "?" in a condition stands for the value given with it.
+    let mut add = |condition: &str, value: Value| {
+        values.push(value);
+        let place = format!("?{}", values.len());
+        sql.push_str(" AND ");
+        sql.push_str(&condition.replace('?', &place));
+    };
+    if let Some(from) = filter.from {
+        add("events.time >= ?", from.into());
+    }
+    if let Some(to) = filter.to {
+        add("events.time <= ?", to.into());
+    }
+    if let Some(evidence) = filter.evidence {
+        add("events.evidence = ?", evidence.into());
+    }
+    if let Some(code) = filter.code {
+        add("events.code = ?", i64::from(code).into());
+    }
+    let user = filter.user.trim();
+    if !user.is_empty() {
+        add(
+            r"(events.user LIKE ? ESCAPE '\' OR events.target LIKE ? ESCAPE '\')",
+            contains(user).into(),
+        );
+    }
+    let address = filter.address.trim();
+    if !address.is_empty() {
+        add(
+            r"events.address LIKE ? ESCAPE '\'",
+            contains(address).into(),
+        );
+    }
+    let text = filter.text.trim();
+    if !text.is_empty() {
+        // The XML writes these three as codes, so they are looked for that way there.
+        // shortcut: reads every event's XML; add a full-text index if large cases feel slow.
+        let coded = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        values.push(contains(text).into());
+        values.push(contains(&coded).into());
+        sql.push_str(&format!(
+            r" AND (events.summary LIKE ?{} ESCAPE '\' OR events.raw LIKE ?{} ESCAPE '\')",
+            values.len() - 1,
+            values.len()
+        ));
+    }
+    (sql, values)
+}
+
+// One page of the events that match, across every log in the case.
+pub fn search(folder: &Path, filter: &Filter, offset: usize) -> Result<Page, String> {
     let connection = connect(folder)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT id, time, code, level, provider, computer, summary FROM events \
-             WHERE evidence = ?1 ORDER BY time DESC, record DESC LIMIT ?2 OFFSET ?3",
+    let (matching, values) = conditions(filter);
+    let total: i64 = connection
+        .query_row(
+            &format!("SELECT COUNT(*) FROM events WHERE {matching}"),
+            params_from_iter(&values),
+            |row| row.get(0),
         )
         .map_err(database)?;
-    statement
-        .query_map(params![id, PAGE as i64, offset as i64], |row| {
+    let order = if filter.oldest_first { "ASC" } else { "DESC" };
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT events.id, time, code, level, provider, events.computer, summary, \
+             evidence.name FROM events CROSS JOIN evidence ON evidence.id = events.evidence \
+             WHERE {matching} ORDER BY time {order}, record {order}, events.id {order} \
+             LIMIT {PAGE} OFFSET {offset}"
+        ))
+        .map_err(database)?;
+    let rows = statement
+        .query_map(params_from_iter(&values), |row| {
             Ok(Row {
                 id: row.get(0)?,
                 time: row.get(1)?,
@@ -660,10 +767,15 @@ pub fn list_events(folder: &Path, id: i64, offset: usize) -> Result<Vec<Row>, St
                 provider: row.get(4)?,
                 computer: row.get(5)?,
                 summary: row.get(6)?,
+                source: row.get(7)?,
             })
         })
         .and_then(Iterator::collect)
-        .map_err(database)
+        .map_err(database)?;
+    Ok(Page {
+        rows,
+        total: total as usize,
+    })
 }
 
 // The XML of one event, as the log had it.
@@ -935,7 +1047,11 @@ mod tests {
             item.problem.as_deref(),
             Some("1 entries could not be understood.")
         );
-        let rows = list_events(&case, id, 0).unwrap();
+        let of_log = Filter {
+            evidence: Some(id),
+            ..Filter::default()
+        };
+        let rows = search(&case, &of_log, 0).unwrap().rows;
         assert_eq!(
             rows.iter().map(|row| row.code).collect::<Vec<_>>(),
             [4624, 4625]
@@ -961,7 +1077,143 @@ mod tests {
             fs::remove_file(path).map_err(|e| e.to_string())
         })
         .unwrap();
-        assert!(list_events(&case, id, 0).unwrap().is_empty());
+        assert_eq!(search(&case, &of_log, 0).unwrap().total, 0);
+        clear(&root, &case);
+    }
+
+    // Adds a made-up log holding the given events.
+    fn log_of(case: &Path, name: &str, events: &[String]) -> i64 {
+        let id = collect(case, name, "made up", origin(), |to| {
+            fs::write(to, name).map_err(|error| error.to_string())
+        })
+        .unwrap();
+        read_events(case, id, |_, each| {
+            events.iter().for_each(|event| {
+                each(event);
+            });
+            None
+        })
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn events_of_every_log_are_searched_together() {
+        let root = scratch("search");
+        let case = create(&root, "Search").unwrap();
+        let sample = super::super::event::tests::sample;
+        let data = |name: &str, value: &str| format!("<Data Name='{name}'>{value}</Data>");
+        let first = log_of(
+            &case,
+            "a.evtx",
+            &[
+                sample(4625, "2026-01-01T00:00:00Z", &data("TargetUserName", "Sam")),
+                sample(4624, "2026-01-03T00:00:00Z", &data("IpAddress", "10.0.0.5")),
+            ],
+        );
+        log_of(
+            &case,
+            "b.evtx",
+            &[sample(
+                7045,
+                "2026-01-02T00:00:00Z",
+                &data("ImagePath", r"C:\x\100% a&amp;b_c.exe"),
+            )],
+        );
+        let codes = |filter: Filter| {
+            let page = search(&case, &filter, 0).unwrap();
+            assert_eq!(page.total, page.rows.len());
+            page.rows.iter().map(|row| row.code).collect::<Vec<_>>()
+        };
+        let text = |text: &str| Filter {
+            text: text.into(),
+            ..Filter::default()
+        };
+        assert_eq!(codes(Filter::default()), [4624, 7045, 4625]);
+        let oldest = Filter {
+            oldest_first: true,
+            ..Filter::default()
+        };
+        assert_eq!(codes(oldest), [4625, 7045, 4624]);
+        let second_day = Filter {
+            from: Some(1_767_312_000_000),
+            to: Some(1_767_312_000_000),
+            ..Filter::default()
+        };
+        assert_eq!(codes(second_day), [7045]);
+        let of_first = Filter {
+            evidence: Some(first),
+            code: Some(4625),
+            ..Filter::default()
+        };
+        assert_eq!(codes(of_first), [4625]);
+        let by_user = Filter {
+            user: " sam ".into(),
+            ..Filter::default()
+        };
+        assert_eq!(codes(by_user), [4625]);
+        let by_address = Filter {
+            address: "10.0.".into(),
+            ..Filter::default()
+        };
+        assert_eq!(codes(by_address), [4624]);
+        // Signs that mean something to the database are looked for as written.
+        assert_eq!(codes(text("100% a&b_c")), [7045]);
+        assert_eq!(codes(text(r"C:\x")), [7045]);
+        assert!(codes(text("1_0%")).is_empty());
+        assert!(codes(text("'); DROP TABLE events; --")).is_empty());
+        assert_eq!(codes(Filter::default()).len(), 3);
+        assert_eq!(search(&case, &Filter::default(), 2).unwrap().rows.len(), 1);
+        clear(&root, &case);
+    }
+
+    // Times a case at its limit: cargo test --release half_a_million -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn half_a_million_events_can_be_searched() {
+        let root = scratch("large");
+        let case = create(&root, "Large").unwrap();
+        let id = collect(&case, "a.evtx", "made up", origin(), |to| {
+            fs::write(to, "a").map_err(|error| error.to_string())
+        })
+        .unwrap();
+        let sample = super::super::event::tests::sample;
+        let filler = "made-up value ".repeat(20);
+        let started = std::time::Instant::now();
+        read_events(&case, id, |_, each| {
+            for number in 0..MOST_EVENTS + 1 {
+                let time = format!("2026-01-{:02}T10:00:00Z", number % 28 + 1);
+                let data =
+                    format!("<Data Name='TargetUserName'>user{number}</Data><Data>{filler}</Data>");
+                if !each(&sample(4624, &time, &data)) {
+                    break;
+                }
+            }
+            None
+        })
+        .unwrap();
+        println!("stored in {:?}", started.elapsed());
+        let size = fs::metadata(case.join(DATABASE)).unwrap().len();
+        println!("database {} MB", size / 1_048_576);
+        let user = Filter {
+            user: "user499999".into(),
+            ..Filter::default()
+        };
+        let text = Filter {
+            text: "nothing like this".into(),
+            ..Filter::default()
+        };
+        for (label, filter, offset) in [
+            ("everything", Filter::default(), 0),
+            ("last page", Filter::default(), MOST_EVENTS - PAGE),
+            ("user", user, 0),
+            ("text", text, 0),
+        ] {
+            let started = std::time::Instant::now();
+            let page = search(&case, &filter, offset).unwrap();
+            println!("{label}: {} found in {:?}", page.total, started.elapsed());
+        }
+        assert!(load(&case).unwrap().evidence[0].problem.is_some());
         clear(&root, &case);
     }
 

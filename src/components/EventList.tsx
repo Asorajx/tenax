@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { when } from "../app/cases";
+import { when, type Filter } from "../app/cases";
 
 /* =========================
    Event List
@@ -10,7 +10,7 @@ const PAGE = 100;
 
 const LEVELS: Record<number, string> = { 1: "Critical", 2: "Error", 3: "Warning" };
 
-/* These must match Row and EventDetail in src-tauri/src/investigate. */
+/* These must match Row, Page and EventDetail in src-tauri/src/investigate. */
 interface Row {
   id: number;
   time: number;
@@ -19,6 +19,20 @@ interface Row {
   provider: string;
   computer: string;
   summary: string;
+  source: string;
+}
+
+interface Page {
+  rows: Row[];
+  total: number;
+}
+
+interface EventListProps {
+  folder: string;
+  filter: Filter;
+  utc?: boolean;
+  /* Whether to say how many match, and which file each one came from. */
+  counted?: boolean;
 }
 
 interface Detail {
@@ -58,23 +72,30 @@ function EventFields({ folder, id }: { folder: string; id: number }) {
   );
 }
 
-/* The events of one log, newest first, a page at a time. */
-export default function EventList({ folder, evidence, total }: { folder: string; evidence: number; total: number }) {
+/* The events that match a filter, a page at a time. Give it a new key to change the filter. */
+export default function EventList({ folder, filter, utc = false, counted = false }: EventListProps) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [wanted, setWanted] = useState(PAGE);
   const [opened, setOpened] = useState<number[]>([]);
   const [error, setError] = useState("");
+  /* The filter is fixed for the life of the list, so its first value is kept. */
+  const [asked] = useState(filter);
 
   useEffect(() => {
     let current = true;
-    invoke<Row[]>("list_events", { folder, id: evidence, offset: wanted - PAGE }).then(
-      (page) => current && setRows((known) => [...known.slice(0, wanted - PAGE), ...page]),
+    invoke<Page>("search_events", { folder, filter: asked, offset: wanted - PAGE }).then(
+      (page) => {
+        if (!current) return;
+        setRows((known) => [...known.slice(0, wanted - PAGE), ...page.rows]);
+        setTotal(page.total);
+      },
       (reason) => current && setError(String(reason)),
     );
     return () => {
       current = false;
     };
-  }, [folder, evidence, wanted]);
+  }, [folder, asked, wanted]);
 
   return (
     <div className="case-events">
@@ -83,6 +104,11 @@ export default function EventList({ folder, evidence, total }: { folder: string;
           {error}
         </div>
       )}
+      {counted && total !== null && (
+        <p className="connections-sub" role="status">
+          {total === 1 ? "1 event" : `${total.toLocaleString()} events`}
+        </p>
+      )}
       <ul className="connections-list" aria-label="Events">
         {rows.map((row) => (
           <li key={row.id}>
@@ -90,7 +116,8 @@ export default function EventList({ folder, evidence, total }: { folder: string;
               <summary className="case-event">
                 <span>{row.summary}</span>
                 <span className="connections-sub">
-                  {when(row.time / 1000)} · Event {row.code}
+                  {when(row.time / 1000, utc)} · Event {row.code}
+                  {counted ? ` · ${row.source}` : ""}
                   {LEVELS[row.level] ? ` · ${LEVELS[row.level]}` : ""}
                 </span>
               </summary>
@@ -102,7 +129,7 @@ export default function EventList({ folder, evidence, total }: { folder: string;
           </li>
         ))}
       </ul>
-      {rows.length > 0 && rows.length < total && (
+      {total !== null && rows.length > 0 && rows.length < total && (
         <button type="button" className="button button-small" onClick={() => setWanted(rows.length + PAGE)}>
           Show {Math.min(PAGE, total - rows.length)} more
         </button>

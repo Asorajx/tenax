@@ -368,7 +368,7 @@ pub(crate) mod tests {
         "delete_case",
         "collect_logs",
         "read_events",
-        "list_events",
+        "search_events",
         "show_event",
         "cancel_web_check",
         "preview_page",

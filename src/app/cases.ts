@@ -34,9 +34,21 @@ export interface CaseView {
 
 export const SYNC_WARNING = "This folder is in OneDrive, so the case and its evidence are uploaded.";
 
-/* The local date and time, with the time zone. */
-export function when(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" });
+/* The local date and time, or UTC, with the time zone. */
+export function when(seconds: number, utc = false): string {
+  return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long", timeZone: utc ? "UTC" : undefined });
+}
+
+/* It must match the Filter struct in src-tauri/src/investigate/case.rs. */
+export interface Filter {
+  text?: string;
+  from?: number | null;
+  to?: number | null;
+  evidence?: number | null;
+  code?: number | null;
+  user?: string;
+  address?: string;
+  oldest_first?: boolean;
 }
 
 /* Only the name and folder of each recent case are remembered, on this PC. */

@@ -13,7 +13,7 @@ mod log;
 
 use std::path::{Path, PathBuf};
 
-use case::{Case, Origin, Row, Verification};
+use case::{Case, Filter, Origin, Page, Verification};
 use serde::Serialize;
 
 use crate::finding::{Status, Verdict, count_of};
@@ -273,15 +273,16 @@ pub async fn read_events(folder: String, id: i64) -> Result<CaseView, String> {
     .await
 }
 
+// A page of the case's events that match the filter.
 #[cfg(windows)]
 #[tauri::command]
-pub async fn list_events(folder: String, id: i64, offset: usize) -> Result<Vec<Row>, String> {
+pub async fn search_events(folder: String, filter: Filter, offset: usize) -> Result<Page, String> {
     work(move || {
-        let mut rows = case::list_events(&local(&folder)?, id, offset)?;
-        for row in &mut rows {
+        let mut page = case::search(&local(&folder)?, &filter, offset)?;
+        for row in &mut page.rows {
             row.summary = event::hide(&row.summary);
         }
-        Ok(rows)
+        Ok(page)
     })
     .await
 }
@@ -369,7 +370,7 @@ mod unsupported {
         Err(MESSAGE.to_string())
     }
     #[tauri::command]
-    pub async fn list_events() -> Result<(), String> {
+    pub async fn search_events() -> Result<(), String> {
         Err(MESSAGE.to_string())
     }
     #[tauri::command]

@@ -78,7 +78,7 @@ pub fn run() {
             investigate::delete_case,
             investigate::collect_logs,
             investigate::read_events,
-            investigate::list_events,
+            investigate::search_events,
             investigate::show_event,
             encrypt::pick_file,
             encrypt::encrypt_file,

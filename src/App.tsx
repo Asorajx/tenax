@@ -18,6 +18,7 @@ import MyNetwork from "./pages/MyNetwork";
 import FileChecker from "./pages/FileChecker";
 import SubnetCalculator from "./pages/SubnetCalculator";
 import TlsCertificate from "./pages/TlsCertificate";
+import Timeline from "./pages/Timeline";
 import HomeMinimal from "./pages/HomeMinimal";
 import PasswordCheck from "./pages/PasswordCheck";
 import PasswordGenerator from "./pages/PasswordGenerator";
@@ -199,6 +200,12 @@ export default function App() {
     }
     if (tool?.id === "evidence") {
       return <Evidence tool={tool} openCase={openCase} onOpenCase={setOpenCase} onShowCases={() => setPage("cases")} />;
+    }
+    if (tool?.id === "timeline") {
+      /* The key gives each case its own search. */
+      return (
+        <Timeline key={openCase?.folder ?? ""} tool={tool} openCase={openCase} onShowCases={() => setPage("cases")} onShowEvidence={() => setPage("evidence")} />
+      );
     }
     if (tool?.id === "connections") return <Connections tool={tool} onSend={sendTo} />;
     if (tool?.id === "my-network") return <MyNetwork tool={tool} onSend={sendTo} />;

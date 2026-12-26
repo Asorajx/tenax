@@ -297,7 +297,7 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
                   </button>
                 )}
               </div>
-              {showing === item.id && item.events !== null && <EventList key={`${folder}-${item.id}`} folder={folder} evidence={item.id} total={item.events} />}
+              {showing === item.id && item.events !== null && <EventList key={`${folder}-${item.id}`} folder={folder} filter={{ evidence: item.id }} />}
             </li>
           ))}
         </ul>
