@@ -192,7 +192,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
         icon: MonitorCheck,
         summary: "Review antivirus, firewall, updates, startup protection, drive encryption, account and remote access settings.",
         privacy: "Reads settings on this device only. Nothing is changed or sent.",
-        limits: "Reads antivirus, firewall, Windows Update, Secure Boot, TPM, drive encryption, User Account Control, remote access and automatic sign-in settings only. Healthy settings do not guarantee device security, and it cannot see whether your router exposes this PC to the internet.",
+        limits: "Reads a fixed set of Windows settings, such as antivirus, firewall, updates, drive encryption, accounts and screen lock, and no others. Healthy settings do not guarantee device security, and it cannot see whether your router exposes this PC to the internet.",
         ready: true,
       },
     ],

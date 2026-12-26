@@ -7,10 +7,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{
     CloseHandle, E_FAIL, ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, ERROR_SERVICE_DOES_NOT_EXIST,
-    HANDLE, PROPERTYKEY,
+    HANDLE, PROPERTYKEY, WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+};
+use windows::Win32::NetworkManagement::NetManagement::{
+    FILTER_NORMAL_ACCOUNT, MAX_PREFERRED_LENGTH, NetApiBufferFree, NetUserEnum, NetUserModalsGet,
+    USER_INFO_20, USER_MODALS_INFO_0, USER_MODALS_INFO_3,
 };
 use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC,
@@ -28,7 +32,7 @@ use windows::Win32::System::Com::{
     CoUninitialize,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows::Win32::System::SecurityCenter::{
     IWSCProductList, WSC_SECURITY_PRODUCT_STATE_EXPIRED, WSC_SECURITY_PRODUCT_STATE_ON,
@@ -53,9 +57,9 @@ use windows::core::{PCWSTR, Result, w};
 use crate::finding::Step;
 
 use super::{
-    Account, DriveEncryption, EncryptionState, FirewallProfiles, ProductState, Readings,
-    RemoteAccess, RemoteDesktop, SecureBoot, SecurityProduct, ServiceState, TamperProtection, Uac,
-    UpdateStatus,
+    Account, Accounts, Credentials, DefenderExtras, DriveEncryption, EncryptionState,
+    FirewallProfiles, OldSharing, ProductState, Readings, RemoteAccess, RemoteDesktop, ScreenLock,
+    SecureBoot, SecurityProduct, ServiceState, TamperProtection, Uac, UpdateStatus,
 };
 
 // Each step is tagged with the id of the finding it belongs to.
@@ -180,6 +184,51 @@ pub fn read() -> (Readings, Steps) {
             "Shell SHCreateItemFromParsingName > IShellItem2::GetProperty(System.Volume.BitLockerProtection); Service Control Manager (BDESVC)",
             drive_encryption,
             |found| format!("{} {:?}", found.drive, found.state),
+        ),
+        accounts: traced(
+            &mut steps,
+            "accounts",
+            "Read the local accounts and lockout rules",
+            "Counted which accounts can sign in and how wrong passwords are limited. No names were kept",
+            "Win32 NetUserEnum (level 20: flags and number), NetUserModalsGet (levels 0 and 3)",
+            accounts,
+            |found| format!("{} account(s) can sign in", found.enabled),
+        ),
+        screen_lock: traced(
+            &mut steps,
+            "screenlock",
+            "Read the screen lock settings",
+            "Checked whether this PC locks itself when left idle",
+            "registry HKLM\\...\\Policies\\System (InactivityTimeoutSecs); HKCU\\Control Panel\\Desktop (ScreenSaveActive, ScreenSaverIsSecure, ScreenSaveTimeOut, SCRNSAVE.EXE) and the policy copy of it",
+            screen_lock,
+            |_| "Inactivity limit and screen saver read".to_string(),
+        ),
+        credentials: traced(
+            &mut steps,
+            "credentials",
+            "Read the credential protection settings",
+            "Checked how well the sign-in secrets held in memory are protected",
+            "registry HKLM\\SYSTEM\\CurrentControlSet\\Control (Lsa RunAsPPL and RunAsPPLBoot, DeviceGuard memory integrity, WDigest UseLogonCredential)",
+            credentials,
+            |_| "3 settings read".to_string(),
+        ),
+        old_sharing: traced(
+            &mut steps,
+            "filesharing",
+            "Checked for SMB 1.0",
+            "Checked whether the oldest kind of Windows file sharing is switched on",
+            "registry HKLM\\SYSTEM\\CurrentControlSet\\Services (mrxsmb10, srv: Start; LanmanServer SMB1)",
+            old_sharing,
+            |_| "Both halves read".to_string(),
+        ),
+        defender_extras: traced(
+            &mut steps,
+            "defender",
+            "Read Defender's unwanted app and ransomware settings",
+            "Checked whether Defender blocks unwanted apps and protects folders",
+            "registry HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender, then HKLM\\SOFTWARE\\Microsoft\\Windows Defender (PUAProtection, EnableControlledFolderAccess)",
+            defender_extras,
+            |_| "2 settings read".to_string(),
         ),
     };
 
@@ -382,7 +431,8 @@ fn registry_number(hive: HKEY, key: PCWSTR, name: PCWSTR) -> Result<Option<u32>>
 
 // The same for text. A longer value than the buffer is an error, not a cut-off answer.
 fn registry_text(hive: HKEY, key: PCWSTR, name: PCWSTR) -> Result<Option<String>> {
-    let mut buffer = [0u16; 64];
+    // Long enough for a file path.
+    let mut buffer = [0u16; 260];
     let mut size = std::mem::size_of_val(&buffer) as u32;
     let status = unsafe {
         RegGetValueW(
@@ -688,5 +738,186 @@ fn drive_encryption() -> Result<DriveEncryption> {
         drive,
         state,
         service: service_state(w!("BDESVC"))?,
+    })
+}
+
+// =========================
+// Accounts
+// =========================
+
+// Takes a copy of what Windows returned, then frees the buffer it allocated.
+fn account_rules<T: Copy>(level: u32) -> Result<T> {
+    let mut buffer = std::ptr::null_mut();
+    let status = unsafe { NetUserModalsGet(PCWSTR::null(), level, &mut buffer) };
+    if status != 0 {
+        return Err(WIN32_ERROR(status).into());
+    }
+    let value = unsafe { *buffer.cast::<T>() };
+    unsafe { NetApiBufferFree(Some(buffer.cast())) };
+    Ok(value)
+}
+
+// Only the flags and the number at the end of each account's identifier are looked at.
+fn accounts() -> Result<Accounts> {
+    const DISABLED: u32 = 0x2;
+    const ADMINISTRATOR: u32 = 500;
+    const GUEST: u32 = 501;
+
+    let mut buffer = std::ptr::null_mut();
+    let (mut read, mut total) = (0u32, 0u32);
+    let status = unsafe {
+        NetUserEnum(
+            PCWSTR::null(),
+            20,
+            FILTER_NORMAL_ACCOUNT,
+            &mut buffer,
+            MAX_PREFERRED_LENGTH,
+            &mut read,
+            &mut total,
+            None,
+        )
+    };
+    if status != 0 {
+        unsafe { NetApiBufferFree(Some(buffer.cast())) };
+        return Err(WIN32_ERROR(status).into());
+    }
+    let users = unsafe { std::slice::from_raw_parts(buffer.cast::<USER_INFO_20>(), read as usize) };
+    let enabled: Vec<u32> = users
+        .iter()
+        .filter(|user| user.usri20_flags.0 & DISABLED == 0)
+        .map(|user| user.usri20_user_id)
+        .collect();
+    unsafe { NetApiBufferFree(Some(buffer.cast())) };
+
+    let passwords: USER_MODALS_INFO_0 = account_rules(0)?;
+    let lockout: USER_MODALS_INFO_3 = account_rules(3)?;
+    Ok(Accounts {
+        enabled: enabled.len(),
+        guest: enabled.contains(&GUEST),
+        administrator: enabled.contains(&ADMINISTRATOR),
+        min_password_length: passwords.usrmod0_min_passwd_len,
+        lockout_threshold: lockout.usrmod3_lockout_threshold,
+        lockout_minutes: (lockout.usrmod3_lockout_duration != u32::MAX)
+            .then_some(lockout.usrmod3_lockout_duration / 60),
+    })
+}
+
+// =========================
+// Screen lock
+// =========================
+
+// A screen saver setting. A policy, where there is one, overrides the person's own choice.
+fn desktop_setting(name: PCWSTR) -> Result<Option<String>> {
+    let policy = registry_text(
+        HKEY_CURRENT_USER,
+        w!(r"Software\Policies\Microsoft\Windows\Control Panel\Desktop"),
+        name,
+    )?;
+    if policy.is_some() {
+        return Ok(policy);
+    }
+    registry_text(HKEY_CURRENT_USER, w!(r"Control Panel\Desktop"), name)
+}
+
+fn screen_lock() -> Result<ScreenLock> {
+    let policy = registry_number(
+        HKEY_LOCAL_MACHINE,
+        w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"),
+        w!("InactivityTimeoutSecs"),
+    )?;
+
+    let on = |name| -> Result<bool> { Ok(desktop_setting(name)?.as_deref() == Some("1")) };
+    let chosen = desktop_setting(w!("SCRNSAVE.EXE"))?.is_some_and(|file| !file.is_empty());
+    let secure = on(w!("ScreenSaveActive"))? && on(w!("ScreenSaverIsSecure"))? && chosen;
+    let timeout = desktop_setting(w!("ScreenSaveTimeOut"))?.and_then(|value| value.parse().ok());
+
+    Ok(ScreenLock {
+        policy_seconds: policy.filter(|&seconds| seconds > 0),
+        screensaver_seconds: timeout.filter(|&seconds: &u32| secure && seconds > 0),
+    })
+}
+
+// =========================
+// Credential and memory protection
+// =========================
+
+fn credentials() -> Result<Credentials> {
+    let lsa = |name| {
+        registry_number(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\Lsa"),
+            name,
+        )
+    };
+    // 1 is on and locked in the firmware, 2 is on without that lock.
+    let lsa_on = |value: Option<u32>| matches!(value, Some(1 | 2));
+    let memory_integrity = registry_number(
+        HKEY_LOCAL_MACHINE,
+        w!(
+            r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
+        ),
+        w!("Enabled"),
+    )?;
+    let plain = registry_number(
+        HKEY_LOCAL_MACHINE,
+        w!(r"SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest"),
+        w!("UseLogonCredential"),
+    )?;
+    Ok(Credentials {
+        lsa_protection: lsa_on(lsa(w!("RunAsPPL"))?) || lsa_on(lsa(w!("RunAsPPLBoot"))?),
+        memory_integrity: memory_integrity == Some(1),
+        plain_passwords: plain == Some(1),
+    })
+}
+
+// =========================
+// Old file sharing
+// =========================
+
+// A removed feature has no entry at all, and a start value of 4 means disabled.
+fn driver_on(key: PCWSTR) -> Result<bool> {
+    let start = registry_number(HKEY_LOCAL_MACHINE, key, w!("Start"))?;
+    Ok(start.is_some_and(|value| value != 4))
+}
+
+fn old_sharing() -> Result<OldSharing> {
+    let setting = registry_number(
+        HKEY_LOCAL_MACHINE,
+        w!(r"SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters"),
+        w!("SMB1"),
+    )?;
+    Ok(OldSharing {
+        client: driver_on(w!(r"SYSTEM\CurrentControlSet\Services\mrxsmb10"))?,
+        server: driver_on(w!(r"SYSTEM\CurrentControlSet\Services\srv"))? && setting != Some(0),
+    })
+}
+
+// =========================
+// Defender's extra protections
+// =========================
+
+fn defender_extras() -> Result<DefenderExtras> {
+    // A policy, where there is one, overrides the setting chosen in Windows Security.
+    let first = |policy: PCWSTR, own: PCWSTR, name: PCWSTR| -> Result<Option<u32>> {
+        match registry_number(HKEY_LOCAL_MACHINE, policy, name)? {
+            Some(value) => Ok(Some(value)),
+            None => registry_number(HKEY_LOCAL_MACHINE, own, name),
+        }
+    };
+    Ok(DefenderExtras {
+        unwanted_apps: first(
+            w!(r"SOFTWARE\Policies\Microsoft\Windows Defender"),
+            w!(r"SOFTWARE\Microsoft\Windows Defender"),
+            w!("PUAProtection"),
+        )?,
+        ransomware_folders: first(
+            w!(
+                r"SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"
+            ),
+            w!(
+                r"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"
+            ),
+            w!("EnableControlledFolderAccess"),
+        )?,
     })
 }

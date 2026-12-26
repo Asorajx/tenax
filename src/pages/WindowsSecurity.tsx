@@ -24,6 +24,9 @@ const SETTINGS_PAGES: Record<string, string> = {
   uac: "settings",
   remote: "remote-desktop",
   encryption: "privacy",
+  screenlock: "settings",
+  credentials: "device-security",
+  defender: "virus-protection",
 };
 
 /* When a card says "Open Settings" or "Open Windows Security", those words open that page. Opening */

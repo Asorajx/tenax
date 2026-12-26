@@ -3,8 +3,9 @@
 // There is no Windows code here, so every case can be tested with made-up readings.
 
 use super::{
-    Account, DriveEncryption, EncryptionState, FirewallProfiles, ProductState, Readings,
-    RemoteAccess, SecureBoot, SecurityProduct, ServiceState, TamperProtection, Uac, UpdateStatus,
+    Account, Accounts, Credentials, DefenderExtras, DriveEncryption, EncryptionState,
+    FirewallProfiles, OldSharing, ProductState, Readings, RemoteAccess, ScreenLock, SecureBoot,
+    SecurityProduct, ServiceState, TamperProtection, Uac, UpdateStatus,
 };
 use crate::finding::{Detail, Finding, Status, detail, join_names, switch};
 
@@ -19,6 +20,11 @@ pub fn build(readings: &Readings) -> Vec<Finding> {
         sign_in(&readings.auto_sign_in),
         remote_access(&readings.remote_access),
         uac(&readings.uac),
+        accounts(&readings.accounts),
+        screen_lock(&readings.screen_lock),
+        credentials(&readings.credentials),
+        old_sharing(&readings.old_sharing),
+        defender_extras(&readings.defender_extras, &readings.antivirus),
         startup(&readings.secure_boot, &readings.tpm),
         encryption(&readings.drive_encryption),
     ];
@@ -828,6 +834,372 @@ fn sign_in(reading: &Result<bool, String>) -> Finding {
 }
 
 // =========================
+// Accounts
+// =========================
+
+const ACCOUNTS: Check = Check {
+    id: "accounts",
+    title: "Accounts",
+    checked: "I counted the accounts on this PC that can sign in, and read the rules for wrong \
+              passwords. I did not keep any account names.",
+    why: "A limit on wrong passwords slows guessing, and unused built-in accounts are one more \
+          way in.",
+};
+
+fn accounts(reading: &Result<Accounts, String>) -> Finding {
+    let found = match reading {
+        Err(error) => {
+            return ACCOUNTS.could_not_check(
+                "Open Settings, then Accounts, to see who can sign in.",
+                error,
+            );
+        }
+        Ok(found) => found,
+    };
+
+    let mut problems = Vec::new();
+    let mut actions = Vec::new();
+    if found.lockout_threshold == 0 {
+        problems.push("No limit on wrong passwords");
+        actions.push("In a terminal run as administrator, type net accounts /lockoutthreshold:10.");
+    }
+    if found.guest {
+        problems.push("Guest account on");
+        actions.push("In a terminal run as administrator, type net user guest /active:no.");
+    }
+    let warning = !problems.is_empty();
+    if found.administrator {
+        problems.push("Built-in Administrator account on");
+        actions.push(
+            "If you do not use the built-in Administrator account, turn it off with net user \
+             administrator /active:no.",
+        );
+    }
+
+    let status = if warning {
+        Status::Warning
+    } else if found.administrator {
+        Status::Info
+    } else {
+        Status::Ok
+    };
+    let summary = if problems.is_empty() {
+        "Wrong passwords are limited".to_string()
+    } else {
+        problems.join(" · ")
+    };
+
+    let lockout = match (found.lockout_threshold, found.lockout_minutes) {
+        (0, _) => "Never locks".to_string(),
+        (tries, Some(minutes)) => format!("After {tries} wrong passwords, for {minutes} minutes"),
+        (tries, None) => format!("After {tries} wrong passwords, until unlocked"),
+    };
+    ACCOUNTS.finding(
+        status,
+        summary,
+        (!actions.is_empty()).then(|| actions.join(" ")),
+        vec![
+            detail("Accounts that can sign in", found.enabled.to_string()),
+            detail("Lockout", lockout),
+            detail(
+                "Shortest password allowed",
+                format!("{} characters", found.min_password_length),
+            ),
+            switch(
+                "Guest account",
+                if found.guest { "On" } else { "Off" },
+                found.guest,
+            ),
+            switch(
+                "Built-in Administrator",
+                if found.administrator { "On" } else { "Off" },
+                found.administrator,
+            ),
+        ],
+    )
+}
+
+// =========================
+// Screen lock
+// =========================
+
+const SCREEN_LOCK: Check = Check {
+    id: "screenlock",
+    title: "Screen lock",
+    checked: "I read the inactivity limit and whether the screen saver asks for your password \
+              afterwards.",
+    why: "A PC left unlocked gives anyone nearby your files and signed-in accounts.",
+};
+
+fn duration(seconds: u32) -> String {
+    match seconds {
+        1..60 => format!("{seconds} seconds"),
+        60..120 => "1 minute".to_string(),
+        _ => format!("{} minutes", seconds / 60),
+    }
+}
+
+fn screen_lock(reading: &Result<ScreenLock, String>) -> Finding {
+    let lock = match reading {
+        Err(error) => {
+            return SCREEN_LOCK.could_not_check("Press Windows + L whenever you step away.", error);
+        }
+        Ok(lock) => lock,
+    };
+
+    // Whichever comes first is the one that locks the PC.
+    let soonest = [lock.policy_seconds, lock.screensaver_seconds]
+        .into_iter()
+        .flatten()
+        .min();
+    match soonest {
+        Some(seconds) => SCREEN_LOCK.finding(
+            Status::Ok,
+            format!("Locks after {} idle", duration(seconds)),
+            None,
+            vec![switch("Lock when idle", "On", true)],
+        ),
+        None => {
+            let mut finding = SCREEN_LOCK.finding(
+                Status::Info,
+                "No automatic lock found",
+                Some(
+                    "Open Settings, search for screen saver, choose one and tick On resume, \
+                     display logon screen. Press Windows + L whenever you step away."
+                        .to_string(),
+                ),
+                vec![switch("Lock when idle", "Not found", false)],
+            );
+            finding.note = Some(
+                "Windows may still ask for your password after the PC sleeps, which Tenax cannot \
+                 check reliably."
+                    .to_string(),
+            );
+            finding
+        }
+    }
+}
+
+// =========================
+// Credential and memory protection
+// =========================
+
+const CREDENTIALS: Check = Check {
+    id: "credentials",
+    title: "Credential and memory protection",
+    checked: "I read whether Windows protects the process that holds your sign-in secrets, \
+              whether memory integrity is set on, and whether passwords are kept as plain text.",
+    why: "Attackers who get onto a PC copy sign-in secrets from memory to reach other accounts \
+          and machines.",
+};
+
+fn credentials(reading: &Result<Credentials, String>) -> Finding {
+    let found = match reading {
+        Err(error) => {
+            return CREDENTIALS.could_not_check(
+                "Open Windows Security, then Device security, and look there.",
+                error,
+            );
+        }
+        Ok(found) => found,
+    };
+
+    let on_off = |on: bool| if on { "On" } else { "Off" };
+    let mut problems = Vec::new();
+    let mut actions = Vec::new();
+    if found.plain_passwords {
+        problems.push("Passwords kept as plain text");
+        actions.push(
+            "In the registry, set UseLogonCredential to 0 under HKLM\\SYSTEM\\CurrentControlSet\\\
+             Control\\SecurityProviders\\WDigest, then restart. Find out what turned it on.",
+        );
+    }
+    if !found.lsa_protection {
+        problems.push("Sign-in secrets not protected");
+    }
+    if !found.memory_integrity {
+        problems.push("Memory integrity off");
+    }
+    if !found.lsa_protection || !found.memory_integrity {
+        actions.push(
+            "Open Windows Security, then Device security, then Core isolation, and turn on what \
+             is off. Some older drivers stop these working.",
+        );
+    }
+
+    let status = if found.plain_passwords {
+        Status::Warning
+    } else if problems.is_empty() {
+        Status::Ok
+    } else {
+        Status::Info
+    };
+    let summary = if problems.is_empty() {
+        "On".to_string()
+    } else {
+        problems.join(" · ")
+    };
+    CREDENTIALS.finding(
+        status,
+        summary,
+        (!actions.is_empty()).then(|| actions.join(" ")),
+        vec![
+            switch(
+                "Local Security Authority protection",
+                on_off(found.lsa_protection),
+                found.lsa_protection,
+            ),
+            switch(
+                "Memory integrity",
+                on_off(found.memory_integrity),
+                found.memory_integrity,
+            ),
+            switch(
+                "Plain-text passwords in memory",
+                on_off(found.plain_passwords),
+                found.plain_passwords,
+            ),
+        ],
+    )
+}
+
+// =========================
+// Old file sharing
+// =========================
+
+const SHARING: Check = Check {
+    id: "filesharing",
+    title: "Old file sharing (SMB 1.0)",
+    checked: "I read whether the parts of Windows that speak SMB 1.0, its oldest way of sharing \
+              files, are installed and switched on.",
+    why: "SMB 1.0 has known flaws that worms have used to spread from one PC to the next.",
+};
+
+fn old_sharing(reading: &Result<OldSharing, String>) -> Finding {
+    let found = match reading {
+        Err(error) => {
+            return SHARING.could_not_check(
+                "Press Windows + R, type optionalfeatures and look for SMB 1.0.",
+                error,
+            );
+        }
+        Ok(found) => found,
+    };
+
+    let on = found.client || found.server;
+    let state = |on: bool| if on { "On" } else { "Off" };
+    SHARING.finding(
+        if on { Status::Warning } else { Status::Ok },
+        if on { "On" } else { "Off" },
+        on.then(|| {
+            "Press Windows + R, type optionalfeatures, untick SMB 1.0/CIFS File Sharing Support \
+             and restart. Very old network drives or printers may need replacing."
+                .to_string()
+        }),
+        vec![
+            switch("Connecting to others", state(found.client), found.client),
+            switch("Sharing from this PC", state(found.server), found.server),
+        ],
+    )
+}
+
+// =========================
+// Defender's extra protections
+// =========================
+
+const DEFENDER: Check = Check {
+    id: "defender",
+    title: "Unwanted apps and ransomware",
+    checked: "I read Microsoft Defender's settings for blocking unwanted apps and for protecting \
+              folders from ransomware.",
+    why: "Unwanted apps add adverts and trackers, and ransomware locks your files until you pay.",
+};
+
+fn defender_extras(
+    reading: &Result<DefenderExtras, String>,
+    antivirus: &Result<Vec<SecurityProduct>, String>,
+) -> Finding {
+    // These are Defender's own settings, so they only apply while it is the one running.
+    let products = match antivirus {
+        Err(error) => {
+            return DEFENDER.could_not_check(
+                "Open Windows Security, then Virus & threat protection, and look there.",
+                error,
+            );
+        }
+        Ok(products) => products,
+    };
+    let defender_runs = products
+        .iter()
+        .any(|product| product.name.contains("Defender") && product.state == ProductState::On);
+    if !defender_runs {
+        return DEFENDER.finding(
+            Status::Info,
+            "Microsoft Defender is not running",
+            Some("Check that your antivirus blocks unwanted apps and ransomware.".to_string()),
+            Vec::new(),
+        );
+    }
+
+    let found = match reading {
+        Err(error) => {
+            return DEFENDER.could_not_check(
+                "Open Windows Security, then Virus & threat protection, and look there.",
+                error,
+            );
+        }
+        Ok(found) => found,
+    };
+
+    let apps = match found.unwanted_apps {
+        Some(0) => "Off",
+        Some(1) => "On",
+        Some(2) => "Only recording",
+        _ => "Not reported",
+    };
+    // No value means folder protection has never been turned on.
+    let folders = match found.ransomware_folders {
+        None | Some(0) => "Off",
+        Some(1) => "On",
+        Some(2) => "Only recording",
+        _ => "Folders not protected",
+    };
+
+    let all_on = apps == "On" && folders == "On";
+    let status = if all_on {
+        Status::Ok
+    } else if apps == "Not reported" && folders == "On" {
+        Status::Limited
+    } else {
+        Status::Info
+    };
+    let summary = if all_on {
+        "On".to_string()
+    } else {
+        format!(
+            "Unwanted app blocking: {} · Ransomware folder protection: {}",
+            apps.to_lowercase(),
+            folders.to_lowercase()
+        )
+    };
+    let action = (status == Status::Info).then(|| {
+        "Open Windows Security. Unwanted app blocking is under App & browser control, and \
+         Controlled folder access is under Virus & threat protection, Ransomware protection. \
+         Folder protection can stop some programs saving until you allow them."
+            .to_string()
+    });
+    DEFENDER.finding(
+        status,
+        summary,
+        action,
+        vec![
+            switch("Unwanted app blocking", apps, apps == "On"),
+            switch("Controlled folder access", folders, folders == "On"),
+        ],
+    )
+}
+
+// =========================
 // Drive encryption
 // =========================
 
@@ -1011,6 +1383,35 @@ mod tests {
             remote_access: Ok(remote_off()),
             auto_sign_in: Ok(false),
             drive_encryption: Ok(encrypted(EncryptionState::On)),
+            credentials: Ok(Credentials {
+                lsa_protection: true,
+                memory_integrity: true,
+                plain_passwords: false,
+            }),
+            defender_extras: Ok(DefenderExtras {
+                unwanted_apps: Some(1),
+                ransomware_folders: Some(1),
+            }),
+            screen_lock: Ok(ScreenLock {
+                policy_seconds: None,
+                screensaver_seconds: Some(600),
+            }),
+            accounts: Ok(safe_accounts()),
+            old_sharing: Ok(OldSharing {
+                client: false,
+                server: false,
+            }),
+        }
+    }
+
+    fn safe_accounts() -> Accounts {
+        Accounts {
+            enabled: 1,
+            guest: false,
+            administrator: false,
+            min_password_length: 0,
+            lockout_threshold: 10,
+            lockout_minutes: Some(10),
         }
     }
 
@@ -1041,9 +1442,91 @@ mod tests {
     #[test]
     fn healthy_pc_has_no_issues() {
         let findings = build(&healthy());
-        assert_eq!(findings.len(), 8);
+        assert_eq!(findings.len(), 13);
         assert!(findings.iter().all(|finding| finding.status == Status::Ok));
         assert!(findings.iter().all(|finding| finding.action.is_none()));
+    }
+
+    #[test]
+    fn account_rules_are_rated() {
+        let open = accounts(&Ok(Accounts {
+            lockout_threshold: 0,
+            guest: true,
+            ..safe_accounts()
+        }));
+        assert_eq!(open.status, Status::Warning);
+        assert_eq!(
+            open.summary,
+            "No limit on wrong passwords · Guest account on"
+        );
+
+        let admin = accounts(&Ok(Accounts {
+            administrator: true,
+            ..safe_accounts()
+        }));
+        assert_eq!(admin.status, Status::Info);
+    }
+
+    #[test]
+    fn screen_lock_uses_the_soonest_limit_and_never_guesses() {
+        let both = screen_lock(&Ok(ScreenLock {
+            policy_seconds: Some(900),
+            screensaver_seconds: Some(60),
+        }));
+        assert_eq!(both.status, Status::Ok);
+        assert_eq!(both.summary, "Locks after 1 minute idle");
+
+        let neither = screen_lock(&Ok(ScreenLock {
+            policy_seconds: None,
+            screensaver_seconds: None,
+        }));
+        assert_eq!(neither.status, Status::Info);
+        assert!(neither.note.is_some());
+    }
+
+    #[test]
+    fn credential_protection_is_a_note_but_plain_passwords_warn() {
+        let off = |plain_passwords| {
+            credentials(&Ok(Credentials {
+                lsa_protection: false,
+                memory_integrity: true,
+                plain_passwords,
+            }))
+            .status
+        };
+        assert_eq!(off(false), Status::Info);
+        assert_eq!(off(true), Status::Warning);
+    }
+
+    #[test]
+    fn either_half_of_old_sharing_warns() {
+        for (client, server) in [(true, false), (false, true)] {
+            let finding = old_sharing(&Ok(OldSharing { client, server }));
+            assert_eq!(finding.status, Status::Warning);
+        }
+    }
+
+    #[test]
+    fn defender_extras_follow_the_active_antivirus() {
+        let off = Ok(DefenderExtras {
+            unwanted_apps: Some(0),
+            ransomware_folders: None,
+        });
+        let defender = Ok(vec![product("Windows Defender", ProductState::On)]);
+        let finding = defender_extras(&off, &defender);
+        assert_eq!(finding.status, Status::Info);
+        assert!(finding.action.unwrap().starts_with("Open Windows Security"));
+
+        let other = Ok(vec![product("Norton 360", ProductState::On)]);
+        assert!(defender_extras(&off, &other).details.is_empty());
+    }
+
+    #[test]
+    fn a_new_check_that_fails_is_not_a_pass() {
+        assert_eq!(accounts(&Err("no".into())).status, Status::Unknown);
+        assert_eq!(screen_lock(&Err("no".into())).status, Status::Unknown);
+        assert_eq!(credentials(&Err("no".into())).status, Status::Unknown);
+        assert_eq!(old_sharing(&Err("no".into())).status, Status::Unknown);
     }
 
     #[test]
@@ -1220,6 +1703,11 @@ mod tests {
             remote_access: Err("Access is denied.".to_string()),
             auto_sign_in: Err("Access is denied.".to_string()),
             drive_encryption: Err("Access is denied.".to_string()),
+            credentials: Err("Access is denied.".to_string()),
+            defender_extras: Err("Access is denied.".to_string()),
+            screen_lock: Err("Access is denied.".to_string()),
+            accounts: Err("Access is denied.".to_string()),
+            old_sharing: Err("Access is denied.".to_string()),
         };
         let findings = build(&readings);
         assert!(
@@ -1250,19 +1738,10 @@ mod tests {
         });
         let findings = build(&readings);
         let order: Vec<Status> = findings.iter().map(|finding| finding.status).collect();
-        assert_eq!(
-            order,
-            vec![
-                Status::Risk,
-                Status::Warning,
-                Status::Ok,
-                Status::Ok,
-                Status::Ok,
-                Status::Ok,
-                Status::Ok,
-                Status::Ok
-            ]
-        );
+        // With no antivirus at all, the Defender card is also a note.
+        let mut expected = vec![Status::Risk, Status::Warning, Status::Info];
+        expected.resize(13, Status::Ok);
+        assert_eq!(order, expected);
     }
 
     #[test]
@@ -1646,7 +2125,11 @@ mod tests {
             "uac",
             "remote",
             "signin",
-            "encryption",
+            "accounts",
+            "screenlock",
+            "credentials",
+            "filesharing",
+            "defender",
         ] {
             assert!(ids.iter().any(|id| id == step_id), "{step_id}");
         }

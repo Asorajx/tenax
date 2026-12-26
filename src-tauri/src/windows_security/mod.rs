@@ -1,5 +1,6 @@
 // Windows Security check: reads antivirus (with Tamper Protection), firewall, Windows Update,
-// Secure Boot, TPM, drive encryption, User Account Control, remote access and automatic sign-in settings.
+// Secure Boot, TPM, drive encryption, User Account Control, remote access, automatic sign-in,
+// account rules, screen lock, credential protection, old file sharing and Defender's extra protections.
 // Nothing is changed on the PC.
 //
 // reader.rs   talks to Windows and returns raw values
@@ -152,6 +153,49 @@ pub struct DriveEncryption {
     pub service: ServiceState,
 }
 
+// Protections for the passwords and keys Windows holds in memory.
+pub struct Credentials {
+    // Local Security Authority protection.
+    pub lsa_protection: bool,
+    pub memory_integrity: bool,
+    // The old WDigest setting that keeps passwords in memory as plain text.
+    pub plain_passwords: bool,
+}
+
+// Raw Defender values. None means there was no value at all.
+pub struct DefenderExtras {
+    // 0 off, 1 blocking, 2 only recording.
+    pub unwanted_apps: Option<u32>,
+    // 0 off, 1 protecting folders. Other values record only, or cover disks but not folders.
+    pub ransomware_folders: Option<u32>,
+}
+
+// How long the PC sits idle before it locks, from each place Tenax can read.
+pub struct ScreenLock {
+    // The machine-wide inactivity limit.
+    pub policy_seconds: Option<u32>,
+    // A screen saver that asks for the password afterwards.
+    pub screensaver_seconds: Option<u32>,
+}
+
+// Counts and rules only. No account names are kept.
+pub struct Accounts {
+    pub enabled: usize,
+    pub guest: bool,
+    pub administrator: bool,
+    pub min_password_length: u32,
+    // Wrong passwords allowed before the account locks. 0 means no limit.
+    pub lockout_threshold: u32,
+    // None means it stays locked until someone unlocks it.
+    pub lockout_minutes: Option<u32>,
+}
+
+// Whether each half of SMB 1.0, the oldest Windows file sharing, is switched on.
+pub struct OldSharing {
+    pub client: bool,
+    pub server: bool,
+}
+
 // Each check can fail on its own, so one failure does not hide the others.
 pub struct Readings {
     pub antivirus: Result<Vec<SecurityProduct>, String>,
@@ -167,6 +211,11 @@ pub struct Readings {
     pub remote_access: Result<RemoteAccess, String>,
     pub auto_sign_in: Result<bool, String>,
     pub drive_encryption: Result<DriveEncryption, String>,
+    pub credentials: Result<Credentials, String>,
+    pub defender_extras: Result<DefenderExtras, String>,
+    pub screen_lock: Result<ScreenLock, String>,
+    pub accounts: Result<Accounts, String>,
+    pub old_sharing: Result<OldSharing, String>,
 }
 
 // Called from the interface with invoke("check_windows_security").
