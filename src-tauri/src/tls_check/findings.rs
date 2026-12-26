@@ -5,18 +5,19 @@
 //   a valid certificate      Windows trusted it, and its details are shown
 //   a certificate problem    Windows would not trust it, and each problem is explained
 //   a connection failure     no certificate was read, so nothing can be said about it
-// TLS Certificate describes a certificate. It does not say whether a website is good or safe,
-// and it does not check whether a certificate has been revoked.
+// TLS Certificate describes a certificate and one connection. It does not say whether a website is
+// good or safe.
 
 use std::net::IpAddr;
 
 use super::cert::{CertInfo, name_covers};
+use super::chain::Revocation;
+use super::hello::Connection;
 use super::problems::{Problem, Trust, find, is_refusal};
 use crate::finding::{Detail, Finding, Status, Verdict, count_of, detail};
 
-// How many names are listed before the rest are counted.
-const MAX_NAME_ROWS: usize = 10;
-// A certificate that ends within this many days is pointed out.
+// A certificate that ends within this many days is pointed out, or within a third of its whole
+// life when that is shorter.
 const EXPIRES_SOON_DAYS: i64 = 30;
 
 // Why no certificate could be read.
@@ -37,8 +38,20 @@ pub enum Outcome {
     Reached {
         trust: Trust,
         cert: Result<CertInfo, String>,
+        link: Link,
     },
     Failed(Failed),
+}
+
+// What is known about the connection and the chain, beside the server's own certificate.
+#[derive(Debug, Clone, Default)]
+pub struct Link {
+    pub connection: Option<Connection>,
+    // What the server sent, its own certificate first.
+    pub sent: Vec<CertInfo>,
+    // What Windows built. Empty when it could not build one.
+    pub built: Vec<CertInfo>,
+    pub revocation: Revocation,
 }
 
 struct Check {
@@ -81,6 +94,20 @@ const KEY: Check = Check {
     title: "Key and signature",
     checked: "I read the certificate's public key and the way it was signed.",
     why: "Short keys and old signature methods can be broken, which would let someone forge the certificate.",
+};
+
+const SESSION: Check = Check {
+    id: "session",
+    title: "Connection security",
+    checked: "I read what the server and this PC agreed to use for this connection.",
+    why: "The version and cipher suite decide how well the traffic is protected.",
+};
+
+const CHAIN: Check = Check {
+    id: "chain",
+    title: "Certificate chain",
+    checked: "I compared the certificates the server sent with the chain Windows built from them.",
+    why: "Each certificate is vouched for by the one above it, up to an authority this PC already trusts.",
 };
 
 const CONNECTION: Check = Check {
@@ -218,6 +245,7 @@ fn trust_card(
     address: Option<IpAddr>,
     trust: &Trust,
     cert: &Result<CertInfo, String>,
+    revocation: Revocation,
     now: i64,
 ) -> (Finding, Vec<Problem>) {
     let mut details = vec![detail("Checked name", host)];
@@ -231,14 +259,42 @@ fn trust_card(
                 "Decided by",
                 "Windows, using the certificate authorities it trusts",
             ));
-            details.push(detail("Revocation", "Not checked"));
-            let note = "Windows built a chain from this certificate to an authority it trusts, and confirmed it is in date and issued for this name. Authorities added by a workplace count. Tenax does not check whether a certificate has been revoked, and shows only the server's own certificate.";
+            let (status, summary, row, action) = match revocation {
+                Revocation::Good => (
+                    Status::Ok,
+                    "Accepted by Windows",
+                    "Checked, not revoked",
+                    None,
+                ),
+                Revocation::Revoked => (
+                    Status::Risk,
+                    "Revoked",
+                    "Revoked",
+                    Some(
+                        "Avoid signing in or sending personal details to this site. If you run the site, replace the certificate.",
+                    ),
+                ),
+                Revocation::Unknown | Revocation::NotChecked => (
+                    Status::Limited,
+                    "Accepted, revocation not confirmed",
+                    "Could not be checked",
+                    Some(
+                        "Try again later. The revocation service may be unavailable, or a certificate may not name one.",
+                    ),
+                ),
+            };
+            let mut revoked = detail("Revocation", row);
+            if revocation == Revocation::Revoked {
+                revoked = revoked.because("The authority that issued this certificate, or one above it, has cancelled it.");
+            }
+            details.push(revoked);
+            let note = "Windows built a chain from this certificate to an authority it trusts, and confirmed it is in date and issued for this name. Authorities added by a workplace count. Windows may reuse a recent revocation answer for a while instead of asking again.";
             (
                 card(
                     &TRUST,
-                    Status::Ok,
-                    "Accepted by Windows".to_string(),
-                    None,
+                    status,
+                    summary.to_string(),
+                    action,
                     details,
                     Some(note.to_string()),
                 ),
@@ -254,6 +310,12 @@ fn trust_card(
                 for problem in &problems {
                     details.push(problem_row(*problem, cert, host, now));
                 }
+            }
+            if !problems.contains(&Problem::Revoked) {
+                details.push(detail(
+                    "Revocation",
+                    "Not checked, as it is already not trusted",
+                ));
             }
             details.push(detail("Windows said", windows_said(*code, text)));
 
@@ -273,7 +335,7 @@ fn trust_card(
                     summary,
                     Some("Avoid signing in or sending personal details to this site until this is fixed. If you run the site, replace or renew the certificate."),
                     details,
-                    Some("Windows refused the certificate. To explain why, Tenax made a second connection that did not check the certificate and only read it. The certificate is still not trusted. Tenax does not check whether a certificate has been revoked, and shows only the server's own certificate.".to_string()),
+                    Some("Windows refused the certificate. To explain why, Tenax made a second connection that did not check the certificate and only read it. The certificate is still not trusted.".to_string()),
                 ),
                 problems,
             )
@@ -281,43 +343,172 @@ fn trust_card(
     }
 }
 
+fn session_card(connection: Option<Connection>) -> Finding {
+    let Some(connection) = connection else {
+        return card(
+            &SESSION,
+            Status::Info,
+            "Could not be read".to_string(),
+            None,
+            Vec::new(),
+            Some("The connection was made, but Tenax could not read what was agreed.".to_string()),
+        );
+    };
+    let mut details = vec![
+        detail("TLS version", connection.version_name()),
+        detail("Cipher suite", connection.cipher_name()),
+    ];
+    let mut add = |label: &str, value: Option<String>| {
+        if let Some(value) = value {
+            details.push(detail(label, value));
+        }
+    };
+    add("Key exchange", connection.key_exchange());
+    add(
+        "Proof of identity",
+        connection.authentication().map(str::to_string),
+    );
+    add("Encryption", connection.encryption().map(str::to_string));
+    add("Tamper check", connection.integrity().map(str::to_string));
+
+    let secrecy = connection.forward_secrecy();
+    let (value, words) = match secrecy {
+        Some(true) => ("Yes", "forward secrecy"),
+        Some(false) => ("No", "no forward secrecy"),
+        None => ("Could not tell", "forward secrecy unknown"),
+    };
+    details.push(detail("Forward secrecy", value).because(
+        "With forward secrecy, traffic recorded today stays unreadable even if the server's private key is stolen later.",
+    ));
+    let status = match secrecy {
+        Some(false) => Status::Warning,
+        _ => Status::Info,
+    };
+    card(
+        &SESSION,
+        status,
+        format!("{} · {words}", connection.version_name()),
+        (secrecy == Some(false))
+            .then_some("If you run this site, prefer cipher suites that use ECDHE, or turn on TLS 1.3."),
+        details,
+        Some("This is what was agreed for this one connection from this PC. It does not list every version or cipher suite the server accepts.".to_string()),
+    )
+}
+
+// The name a certificate is known by.
+fn short(name: &str) -> &str {
+    common_name(name).unwrap_or(name)
+}
+
+// Whether the server left out a certificate needed to link its own to the authority at the top.
+fn left_out(sent: &[CertInfo], built: &[CertInfo]) -> bool {
+    // With no certificate above the server's own, there is no chain to find a gap in.
+    let [leaf, .., top] = built else {
+        return false;
+    };
+    let mut current = leaf;
+    for _ in 0..=sent.len() {
+        if current.self_signed || (top.self_signed && current.issuer == top.subject) {
+            return false;
+        }
+        match sent
+            .iter()
+            .find(|other| other.subject == current.issuer && other.subject != current.subject)
+        {
+            Some(next) => current = next,
+            None => return true,
+        }
+    }
+    false
+}
+
+fn chain_card(link: &Link, trusted: bool) -> Finding {
+    let mut details: Vec<Detail> = link
+        .sent
+        .iter()
+        .enumerate()
+        .map(|(index, cert)| detail(&format!("Server sent {}", index + 1), short(&cert.subject)))
+        .collect();
+    let last = link.built.len().saturating_sub(1);
+    details.extend(link.built.iter().enumerate().map(|(index, cert)| {
+        let root = if trusted && index == last && cert.self_signed {
+            " · trusted root"
+        } else {
+            ""
+        };
+        detail(
+            &format!("Windows built {}", index + 1),
+            format!("{}{root}", short(&cert.subject)),
+        )
+    }));
+
+    let missing = left_out(&link.sent, &link.built);
+    let (status, summary) = if link.built.is_empty() {
+        (
+            Status::Limited,
+            "Windows could not build a chain".to_string(),
+        )
+    } else if missing {
+        (
+            Status::Warning,
+            "The server left out a certificate".to_string(),
+        )
+    } else {
+        (
+            Status::Info,
+            format!(
+                "{} sent, {} in the chain",
+                link.sent.len(),
+                link.built.len()
+            ),
+        )
+    };
+    let note = if missing {
+        "Windows found the missing certificate itself, or had it already. Some browsers and devices cannot, and would refuse this site."
+    } else {
+        "The server sends its own list. Windows builds the chain from it, its own stores and, if needed, certificates it downloads. The root does not need to be sent."
+    };
+    card(
+        &CHAIN,
+        status,
+        summary,
+        missing.then_some(
+            "If you run this site, set the server to send the intermediate certificates as well.",
+        ),
+        details,
+        Some(note.to_string()),
+    )
+}
+
 fn names_card(host: &str, cert: &CertInfo) -> Finding {
     let covered = cert.covers(host);
     let mut details = vec![detail("Checked name", host)];
 
-    let listed = cert.names.len() + cert.addresses.len();
-    let mut shown = 0;
-    for name in cert.names.iter().take(MAX_NAME_ROWS) {
-        let matches = host.parse::<IpAddr>().is_err() && name_covers(name, host);
-        details.push(detail(
-            "Name",
+    // The names that match come first.
+    let mut names: Vec<(bool, &str, String)> = cert
+        .names
+        .iter()
+        .map(|name| {
+            let matches = host.parse::<IpAddr>().is_err() && name_covers(name, host);
+            (matches, "Name", name.clone())
+        })
+        .chain(cert.addresses.iter().map(|address| {
+            let matches = host.parse::<IpAddr>().ok() == Some(*address);
+            (matches, "Address", address.to_string())
+        }))
+        .collect();
+    names.sort_by_key(|(matches, ..)| !matches);
+    let listed = names.len();
+    details.extend(names.into_iter().map(|(matches, label, name)| {
+        detail(
+            label,
             if matches {
                 format!("{name} · matches")
             } else {
-                name.clone()
+                name
             },
-        ));
-        shown += 1;
-    }
-    for address in cert
-        .addresses
-        .iter()
-        .take(MAX_NAME_ROWS.saturating_sub(shown))
-    {
-        let matches = host.parse::<IpAddr>().ok() == Some(*address);
-        details.push(detail(
-            "Address",
-            if matches {
-                format!("{address} · matches")
-            } else {
-                address.to_string()
-            },
-        ));
-        shown += 1;
-    }
-    if listed > shown {
-        details.push(detail("More", format!("{} more", listed - shown)));
-    }
+        )
+    }));
 
     let (status, summary, note) = if covered {
         (Status::Ok, format!("Covers {host}"), None)
@@ -358,7 +549,8 @@ fn validity_card(cert: &CertInfo, now: i64) -> Finding {
         )
     } else {
         let days = days_from(cert.not_after - now);
-        if days < EXPIRES_SOON_DAYS {
+        let life = days_from(cert.not_after - cert.not_before);
+        if days < EXPIRES_SOON_DAYS.min(life / 3) {
             (Status::Warning, format!("Expires in {}", span(days)))
         } else {
             (Status::Ok, format!("{} left", span(days)))
@@ -396,7 +588,7 @@ fn issuer_card(cert: &CertInfo) -> Finding {
             detail("Issuer", cert.issuer.clone()),
             detail("Serial number", cert.serial.clone()),
         ],
-        Some("Tenax read only the server's own certificate. The certificates above it were checked by Windows and are not listed here.".to_string()),
+        None,
     )
 }
 
@@ -512,9 +704,14 @@ pub fn build(
                 vec![card],
             )
         }
-        Outcome::Reached { trust, cert } => {
-            let (trust_card, problems) = trust_card(host, address, trust, cert, now);
-            let mut findings = vec![trust_card];
+        Outcome::Reached { trust, cert, link } => {
+            let (trust_card, problems) =
+                trust_card(host, address, trust, cert, link.revocation, now);
+            let mut findings = vec![
+                trust_card,
+                session_card(link.connection),
+                chain_card(link, matches!(trust, Trust::Trusted)),
+            ];
             match cert {
                 Ok(cert) => {
                     findings.push(names_card(host, cert));
@@ -539,24 +736,57 @@ pub fn build(
                 .map(|finding| finding.status)
                 .min()
                 .unwrap_or(Status::Ok);
+            let checked = match link.revocation {
+                Revocation::Good => "Revocation was checked.",
+                _ => "Revocation could not be checked.",
+            };
             let verdict = match trust {
+                Trust::Trusted if link.revocation == Revocation::Revoked => Verdict {
+                    status: Status::Risk,
+                    headline: "This certificate has been revoked.".to_string(),
+                    detail: format!(
+                        "Windows would accept it for {host}, but it, or a certificate above it, has been withdrawn."
+                    ),
+                },
                 Trust::Trusted if worst >= Status::Info => Verdict {
                     status: Status::Ok,
                     headline: "Certificate accepted by Windows.".to_string(),
-                    detail: format!("Windows trusts this certificate for {host}. Revocation was not checked."),
+                    detail: format!(
+                        "Windows trusts this certificate for {host} and found it has not been revoked."
+                    ),
                 },
+                Trust::Trusted
+                    if worst == Status::Limited && link.revocation != Revocation::Good =>
+                {
+                    Verdict {
+                        status: Status::Limited,
+                        headline: "Accepted by Windows, but revocation could not be checked."
+                            .to_string(),
+                        detail: format!(
+                            "Windows trusts this certificate for {host}, but could not find out whether it has been withdrawn."
+                        ),
+                    }
+                }
                 Trust::Trusted => Verdict {
                     status: worst,
-                    headline: "Certificate accepted by Windows, with points worth noting.".to_string(),
-                    detail: "Windows accepted the certificate, but some details need attention. Revocation was not checked.".to_string(),
+                    headline: "Certificate accepted by Windows, with points worth noting."
+                        .to_string(),
+                    detail: format!(
+                        "Windows accepted the certificate, but some details need attention. {checked}"
+                    ),
                 },
                 Trust::NotTrusted { .. } => {
-                    let names: Vec<&str> =
-                        problems.iter().map(|problem| problem_name(*problem)).collect();
+                    let names: Vec<&str> = problems
+                        .iter()
+                        .map(|problem| problem_name(*problem))
+                        .collect();
                     Verdict {
                         status: worst,
                         headline: "This certificate has problems.".to_string(),
-                        detail: format!("Windows doesn't trust this certificate: {}.", names.join(", ")),
+                        detail: format!(
+                            "Windows doesn't trust this certificate: {}.",
+                            names.join(", ")
+                        ),
                     }
                 }
             };

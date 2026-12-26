@@ -50,8 +50,15 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
   /* different host. */
   function changeHost(next: string) {
     setHost(next);
-    if (state === "loading") latest.current++;
+    if (state === "loading") stopCheck();
     if (state !== "idle") setState("idle");
+  }
+
+  /* Throws away the answer that is being waited for, and tells the backend to stop. */
+  function stopCheck() {
+    latest.current++;
+    void invoke("cancel_tls");
+    setState("idle");
   }
 
   /* The same handoff is never handled twice. */
@@ -86,7 +93,8 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
     <ToolPage tool={tool} info={<p>{tool.privacy}</p>}>
       <NetworkNotice />
       <p className="network-note">
-        Tenax connects to the server you enter to read its certificate. The server can see your public IP address.
+        Tenax connects to the server you enter, which can see your public IP address. Windows may also contact certificate
+        authorities and their revocation services.
       </p>
 
       <form
@@ -107,10 +115,16 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
           spellCheck={false}
           onChange={(event) => changeHost(event.target.value)}
         />
-        {host && (
-          <button type="button" className="button" onClick={() => changeHost("")}>
-            Clear
+        {state === "loading" ? (
+          <button type="button" className="button" onClick={stopCheck}>
+            Cancel
           </button>
+        ) : (
+          host && (
+            <button type="button" className="button" onClick={() => changeHost("")}>
+              Clear
+            </button>
+          )
         )}
         <button type="submit" className="button button-primary" disabled={!enabled || !host.trim() || state === "loading"}>
           {state === "loading" ? "Checking…" : "Check"}
@@ -148,7 +162,7 @@ export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }:
             findings={report.findings}
             seconds={seconds}
             result={report.verdict.headline}
-            footer="Connected to the server to read its certificate · No web request sent"
+            footer="Connected to the server · No web request sent · Windows may have contacted certificate authorities"
           />
         </>
       )}

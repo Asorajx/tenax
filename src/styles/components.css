@@ -568,6 +568,12 @@ summary.finding-header:hover .finding-chevron {
   text-align: right;
 }
 
+.finding-more summary {
+  padding: 6px 0;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
 .finding-row-action {
   margin-left: var(--space-3);
 }

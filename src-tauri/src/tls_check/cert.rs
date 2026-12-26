@@ -1,8 +1,7 @@
 // Reads a certificate into plain values. There is no network code here, so everything can be
 // tested with certificates kept in the test files.
 //
-// Only the server's own certificate is read. Tenax does not rebuild or judge the chain above it,
-// because Windows has already done that when it decides whether to trust the certificate.
+// Tenax does not judge a certificate's place in a chain itself. Windows decides that.
 
 use std::net::IpAddr;
 
@@ -14,8 +13,8 @@ use crate::ip_info::external::printable;
 
 // The longest any one value is shown.
 const MAX_SHOWN: usize = 200;
-// A certificate can list hundreds of names. Only this many are kept.
-const MAX_NAMES: usize = 100;
+// A certificate can list hundreds of names. This stops a hostile one listing without end.
+const MAX_NAMES: usize = 1000;
 // RSA keys shorter than this are considered too short today.
 const MIN_RSA_BITS: usize = 2048;
 

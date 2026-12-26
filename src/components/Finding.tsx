@@ -100,6 +100,9 @@ interface FindingCardProps {
 
 export default function FindingCard({ finding, link, onAnalyseUrl, expanded, rowAction }: FindingCardProps) {
   const status = STATUSES[finding.status];
+  /* A certificate can list hundreds of names, so the rest are folded behind the first ten. */
+  const shown = finding.id === "names" ? 11 : Infinity;
+  const details = finding.details ?? [];
   /* A check with nothing wrong and nothing to switch on or off is folded to one row. Anything that */
   /* needs a look, has something to do, shows on and off states, or lists links stays open. */
   const hasBody = Boolean(finding.details?.length || finding.urls?.length || finding.note || finding.action);
@@ -109,6 +112,22 @@ export default function FindingCard({ finding, link, onAnalyseUrl, expanded, row
     !finding.action &&
     !finding.details?.some((detail) => detail.active !== undefined);
   const foldable = hasBody && quiet;
+
+  const row = (detail: FindingDetail, index: number) => (
+    <li key={`${detail.label}-${index}`}>
+      <span className="finding-dot" data-active={detail.active} aria-hidden="true" />
+      <span>{detail.label}</span>
+      <span className="finding-value">
+        {detail.value}
+        {rowAction?.(detail) && (
+          <button type="button" className="button button-small finding-row-action" onClick={rowAction(detail)!.onClick}>
+            {rowAction(detail)!.label}
+          </button>
+        )}
+      </span>
+      {detail.reason && <span className="finding-reason">{detail.reason}</span>}
+    </li>
+  );
 
   const header = (
     <>
@@ -122,24 +141,13 @@ export default function FindingCard({ finding, link, onAnalyseUrl, expanded, row
   const body = (
     <>
 
-      {finding.details && (
-        <ul className="finding-items">
-          {finding.details.map((detail, index) => (
-            <li key={`${detail.label}-${index}`}>
-              <span className="finding-dot" data-active={detail.active} aria-hidden="true" />
-              <span>{detail.label}</span>
-              <span className="finding-value">
-                {detail.value}
-                {rowAction?.(detail) && (
-                  <button type="button" className="button button-small finding-row-action" onClick={rowAction(detail)!.onClick}>
-                    {rowAction(detail)!.label}
-                  </button>
-                )}
-              </span>
-              {detail.reason && <span className="finding-reason">{detail.reason}</span>}
-            </li>
-          ))}
-        </ul>
+      {finding.details && <ul className="finding-items">{details.slice(0, shown).map(row)}</ul>}
+
+      {details.length > shown && (
+        <details className="finding-more">
+          <summary>{details.length - shown} more</summary>
+          <ul className="finding-items">{details.slice(shown).map((detail, index) => row(detail, index + shown))}</ul>
+        </details>
       )}
 
       {finding.urls && finding.urls.length > 0 && (

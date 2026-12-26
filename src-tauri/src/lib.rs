@@ -47,6 +47,7 @@ pub fn run() {
             ip_info::inspect_ip,
             ip_info::lookup_ip_owner,
             ip_info::reverse_dns,
+            tls_check::cancel_tls,
             tls_check::check_tls,
             network::network_access,
             network::set_network_access,

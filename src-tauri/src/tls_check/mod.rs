@@ -21,7 +21,9 @@
 // findings.rs  turns it all into cards, with no network code in it
 
 mod cert;
+mod chain;
 mod findings;
+mod hello;
 mod problems;
 mod session;
 mod target;
@@ -32,18 +34,76 @@ mod fixtures;
 mod tests;
 
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::finding::{Finding, Step, Verdict};
-use findings::{Failed, Outcome};
+use chain::{Built, Revocation};
+use findings::{Failed, Link, Outcome};
 use problems::Trust;
-use session::{Der, Failure, Stage};
+use session::{Answer, Failure, Stage};
 use target::PORT;
 
 // How many of a name's addresses are tried before giving up on reaching it.
 const MAX_ADDRESSES: usize = 2;
+// The longest a whole check may take.
+const CHECK_LIMIT: Duration = Duration::from_secs(30);
+
+// Counts the checks. Starting or cancelling one makes every earlier one unwanted.
+static CURRENT: AtomicU64 = AtomicU64::new(0);
+
+// Says when one check should stop.
+#[derive(Clone, Copy)]
+struct Stop {
+    mine: u64,
+    deadline: Instant,
+}
+
+impl Stop {
+    fn reason(&self) -> Option<String> {
+        if let Err(off) = crate::network::require() {
+            Some(off)
+        } else if CURRENT.load(Ordering::SeqCst) != self.mine {
+            Some("The check was cancelled.".to_string())
+        } else if Instant::now() >= self.deadline {
+            Some(format!(
+                "The check took longer than {} seconds, so it was stopped.",
+                CHECK_LIMIT.as_secs()
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+// Waits for the work only while it is wanted. A request Windows is making cannot be interrupted,
+// so work that is given up on finishes by itself and its result is thrown away.
+fn wait<T: Send + 'static>(
+    stop: impl Fn() -> Option<String>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(work());
+    });
+    loop {
+        match receive.recv_timeout(Duration::from_millis(100)) {
+            Ok(result) => return Ok(result),
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(reason) = stop() {
+                    return Err(reason);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("Tenax could not check this certificate.".to_string());
+            }
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub struct TlsReport {
@@ -61,11 +121,13 @@ pub trait Transport {
     fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String>;
     // With `verify` on, Windows checks the certificate and refuses one it does not trust. With it
     // off, the certificate is only read.
-    fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Der, Failure>;
+    fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Answer, Failure>;
+    // The chain Windows builds from what the server sent. `online` lets it check revocation.
+    fn chain(&self, answer: &Answer, online: bool) -> Result<Built, String>;
 }
 
 #[cfg(windows)]
-struct Windows;
+struct Windows(Stop);
 
 #[cfg(windows)]
 impl Transport for Windows {
@@ -79,14 +141,71 @@ impl Transport for Windows {
             .map_err(|error| error.to_string())
     }
 
-    fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Der, Failure> {
+    fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Answer, Failure> {
         // No connection starts once network access has been turned off.
         crate::network::require().map_err(|text| Failure {
             stage: Stage::Connect,
             code: None,
             text,
         })?;
-        session::handshake(addr, host, verify)
+        session::handshake(addr, host, verify, &|| self.0.reason())
+    }
+
+    fn chain(&self, answer: &Answer, online: bool) -> Result<Built, String> {
+        crate::network::require()?;
+        if let Some(reason) = self.0.reason() {
+            return Err(reason);
+        }
+        chain::build(&answer.certificate, &answer.sent, online)
+    }
+}
+
+// Reads the chain for a certificate that was reached, and records what was done.
+fn link(transport: &dyn Transport, answer: &Answer, online: bool, steps: &mut Vec<Step>) -> Link {
+    let started = Instant::now();
+    let (action, plain, method) = if online {
+        (
+            "Checked whether it has been revoked",
+            "Asked Windows to build the chain and find out whether any certificate in it has been withdrawn",
+            "Windows CertGetCertificateChain with online revocation checking. Windows may contact the certificate authorities' revocation services",
+        )
+    } else {
+        (
+            "Built the chain without checking it",
+            "Asked Windows to link the certificates it already has. Revocation is not checked for a certificate that is not trusted",
+            "Windows CertGetCertificateChain using only what this PC already holds",
+        )
+    };
+    let built = transport.chain(answer, online);
+    let revocation = match &built {
+        Ok(built) => built.revocation,
+        Err(_) if online => Revocation::Unknown,
+        Err(_) => Revocation::NotChecked,
+    };
+    let result = match (&built, revocation) {
+        (Err(text), _) => text.clone(),
+        (_, Revocation::Good) => "Not revoked".to_string(),
+        (_, Revocation::Revoked) => "Revoked".to_string(),
+        (_, Revocation::Unknown) => "Could not find out".to_string(),
+        (_, Revocation::NotChecked) => "Chain built".to_string(),
+    };
+    steps.push(match built {
+        Ok(_) => Step::new(action, plain, method, result, started),
+        Err(_) => failed_step(action, plain, method, result, started),
+    });
+    let read = |certificates: &[Vec<u8>]| {
+        certificates
+            .iter()
+            .filter_map(|der| cert::read(der).ok())
+            .collect()
+    };
+    Link {
+        connection: answer.connection,
+        sent: read(&answer.sent),
+        built: built
+            .map(|built| read(&built.certificates))
+            .unwrap_or_default(),
+        revocation,
     }
 }
 
@@ -194,7 +313,7 @@ fn run(transport: &dyn Transport, input: &str, now: i64) -> Result<TlsReport, St
     let address = Some(addr.ip());
 
     let outcome = match strict {
-        Ok(der) => {
+        Ok(answer) => {
             steps.push(Step::new(
                 "Asked Windows to check the certificate",
                 "Connected to the server and let Windows decide whether to trust its certificate",
@@ -204,7 +323,8 @@ fn run(transport: &dyn Transport, input: &str, now: i64) -> Result<TlsReport, St
             ));
             Outcome::Reached {
                 trust: Trust::Trusted,
-                cert: cert::read(&der),
+                cert: cert::read(&answer.certificate),
+                link: link(transport, &answer, true, &mut steps),
             }
         }
         Err(refused) => {
@@ -220,7 +340,7 @@ fn run(transport: &dyn Transport, input: &str, now: i64) -> Result<TlsReport, St
             let started = Instant::now();
             let method = "TLS handshake through Windows (Schannel) with certificate checks switched off, port 443, no web request. Used only to read the certificate";
             match transport.handshake(addr, &target.host, false) {
-                Ok(der) => {
+                Ok(answer) => {
                     steps.push(Step::new(
                         "Read the certificate without trusting it",
                         "Connected again only to read the certificate, so the problem can be explained. It is still not trusted",
@@ -233,7 +353,8 @@ fn run(transport: &dyn Transport, input: &str, now: i64) -> Result<TlsReport, St
                             code: refused.code,
                             text: refused.text,
                         },
-                        cert: cert::read(&der),
+                        cert: cert::read(&answer.certificate),
+                        link: link(transport, &answer, false, &mut steps),
                     }
                 }
                 Err(_) => {
@@ -292,12 +413,27 @@ pub async fn check_tls(host: String) -> Result<TlsReport, String> {
     crate::network::require()?;
     // A name that cannot be used is refused first, without a thread or a lookup.
     target::parse(&host)?;
-    let task = tauri::async_runtime::spawn_blocking(move || run(&Windows, &host, unix_now()));
+    let stop = Stop {
+        mine: CURRENT.fetch_add(1, Ordering::SeqCst) + 1,
+        deadline: Instant::now() + CHECK_LIMIT,
+    };
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        wait(
+            move || stop.reason(),
+            move || run(&Windows(stop), &host, unix_now()),
+        )
+    });
     // If network access is turned off meanwhile, this stops waiting and the result is thrown away.
     crate::network::run(task)
         .await?
         // A failure here is turned into a plain message, so the host is not repeated in it.
-        .map_err(|_| "Tenax could not check this certificate.".to_string())?
+        .map_err(|_| "Tenax could not check this certificate.".to_string())??
+}
+
+// Called from the interface with invoke("cancel_tls"). It stops whichever check is running.
+#[tauri::command]
+pub fn cancel_tls() {
+    CURRENT.fetch_add(1, Ordering::SeqCst);
 }
 
 #[cfg(not(windows))]

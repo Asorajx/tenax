@@ -4,14 +4,19 @@
 
 use std::cell::RefCell;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use x509_parser::pem::parse_x509_pem;
 
 use super::cert::{self, CertInfo, name_covers};
+use super::chain::{Built, Revocation};
 use super::fixtures::{LEAF, SELF_SIGNED, WEAK};
+use super::hello::Connection;
 use super::session::{Der, Failure, Stage};
 use super::*;
-use crate::finding::{Detail, Status};
+use crate::finding::{Detail, Finding, Status};
 
 // Windows error codes.
 const EXPIRED: u32 = 0x800B_0101;
@@ -56,6 +61,22 @@ struct Fake {
     lenient: Result<Der, Failure>,
     handshakes: RefCell<Vec<(IpAddr, bool)>>,
     resolved: RefCell<Vec<String>>,
+    // What Windows says about revocation, and whether it was asked to check online.
+    revocation: Revocation,
+    chains: RefCell<Vec<bool>>,
+}
+
+// What a handshake gives for a server that sends one certificate.
+fn answer(der: Der) -> Answer {
+    Answer {
+        sent: vec![der.clone()],
+        certificate: der,
+        connection: Some(Connection {
+            version: 0x0304,
+            cipher: 0x1301,
+            group: Some(0x001D),
+        }),
+    }
 }
 
 impl Fake {
@@ -66,6 +87,8 @@ impl Fake {
             lenient,
             handshakes: RefCell::new(Vec::new()),
             resolved: RefCell::new(Vec::new()),
+            revocation: Revocation::Good,
+            chains: RefCell::new(Vec::new()),
         }
     }
 
@@ -98,14 +121,26 @@ impl Transport for Fake {
         self.addresses.clone()
     }
 
-    fn handshake(&self, addr: SocketAddr, _host: &str, verify: bool) -> Result<Der, Failure> {
+    fn handshake(&self, addr: SocketAddr, _host: &str, verify: bool) -> Result<Answer, Failure> {
         assert_eq!(addr.port(), 443, "only port 443 may be used");
         self.handshakes.borrow_mut().push((addr.ip(), verify));
         if verify {
-            self.strict.clone()
+            self.strict.clone().map(answer)
         } else {
-            self.lenient.clone()
+            self.lenient.clone().map(answer)
         }
+    }
+
+    fn chain(&self, answer: &Answer, online: bool) -> Result<Built, String> {
+        self.chains.borrow_mut().push(online);
+        Ok(Built {
+            certificates: answer.sent.clone(),
+            revocation: if online {
+                self.revocation
+            } else {
+                Revocation::NotChecked
+            },
+        })
     }
 }
 
@@ -224,7 +259,7 @@ fn a_certificate_windows_trusts_is_reported_as_valid() {
     assert_eq!(trust.status, Status::Ok);
     assert_eq!(trust.summary, "Accepted by Windows");
     assert_eq!(row(trust, "Connected to").value, "93.184.216.34");
-    assert!(trust.note.as_deref().unwrap().contains("revoked"));
+    assert!(trust.note.as_deref().unwrap().contains("revocation"));
 
     assert_eq!(card(&report, "names").summary, "Covers example.test");
     assert_eq!(card(&report, "validity").status, Status::Ok);
@@ -243,7 +278,11 @@ fn a_certificate_windows_trusts_is_reported_as_valid() {
 fn a_wildcard_name_and_an_ip_address_can_be_checked() {
     let report = check(&Fake::trusted(LEAF), "www.example.test", IN_DATE);
     assert_eq!(card(&report, "names").summary, "Covers www.example.test");
-    assert_eq!(row(card(&report, "names"), "Name").value, "example.test");
+    // The name that matches is listed first.
+    assert_eq!(
+        row(card(&report, "names"), "Name").value,
+        "*.example.test · matches"
+    );
     assert!(
         card(&report, "names")
             .details
@@ -506,12 +545,15 @@ fn the_next_address_is_tried_when_the_first_cannot_be_reached() {
         fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
             self.0.resolve(host)
         }
-        fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Der, Failure> {
+        fn handshake(&self, addr: SocketAddr, host: &str, verify: bool) -> Result<Answer, Failure> {
             if addr.ip() == ip("93.184.216.34") {
                 self.0.handshakes.borrow_mut().push((addr.ip(), verify));
                 return Err(connect_failure("Refused."));
             }
             self.0.handshake(addr, host, verify)
+        }
+        fn chain(&self, answer: &Answer, online: bool) -> Result<Built, String> {
+            self.0.chain(answer, online)
         }
     }
     let fake = SecondWorks(Fake::trusted(LEAF).resolving_to(&["93.184.216.34", "93.184.216.35"]));
@@ -715,7 +757,7 @@ fn odd_text_never_crashes_the_reader() {
 // =========================
 
 #[test]
-fn nothing_is_called_safe_or_dangerous_and_revocation_is_not_claimed() {
+fn nothing_is_called_safe_or_dangerous() {
     let mut reports = vec![
         check(&Fake::trusted(LEAF), "example.test", IN_DATE),
         check(&Fake::trusted(WEAK), "weak.test", IN_DATE),
@@ -811,28 +853,153 @@ fn the_report_has_the_shape_the_interface_reads() {
         .iter()
         .map(|f| f["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["trust", "names", "validity", "issuer", "key"]);
+    assert_eq!(
+        ids,
+        [
+            "trust", "session", "chain", "names", "validity", "issuer", "key"
+        ]
+    );
+}
+
+// A certificate with only the parts the chain card reads.
+fn named(subject: &str, issuer: &str) -> CertInfo {
+    CertInfo {
+        subject: format!("CN={subject}"),
+        issuer: format!("CN={issuer}"),
+        self_signed: subject == issuer,
+        ..leaf()
+    }
+}
+
+fn reached(cert: CertInfo, link: Link) -> Vec<Finding> {
+    let outcome = Outcome::Reached {
+        trust: Trust::Trusted,
+        cert: Ok(cert),
+        link,
+    };
+    findings::build("other.test", None, &outcome, IN_DATE).1
+}
+
+fn found<'a>(findings: &'a [Finding], id: &str) -> &'a Finding {
+    findings.iter().find(|f| f.id == id).unwrap()
 }
 
 #[test]
-fn long_name_lists_are_capped() {
+fn every_name_is_listed_with_the_matching_ones_first() {
     let mut info = leaf();
     info.names = (0..40).map(|n| format!("n{n}.example.test")).collect();
-    let card = findings::build(
-        "other.test",
-        None,
-        &Outcome::Reached {
-            trust: Trust::Trusted,
-            cert: Ok(info),
-        },
-        IN_DATE,
-    )
-    .1
-    .into_iter()
-    .find(|f| f.id == "names")
-    .unwrap();
-    assert!(card.details.len() <= 13);
-    assert_eq!(card.details.last().unwrap().label, "More");
+    info.names.push("other.test".to_string());
+    // The checked name, then every name and address.
+    let rows = 1 + info.names.len() + info.addresses.len();
+    let findings = reached(info, Link::default());
+    let card = found(&findings, "names");
+    assert_eq!(card.details.len(), rows);
+    assert_eq!(card.details[1].value, "other.test · matches");
+}
+
+#[test]
+fn a_certificate_the_server_left_out_is_pointed_out() {
+    let leaf = named("site", "middle");
+    let middle = named("middle", "root");
+    let root = named("root", "root");
+    let built = vec![leaf.clone(), middle.clone(), root.clone()];
+    let chain = |sent: Vec<CertInfo>| {
+        let link = Link {
+            sent,
+            built: built.clone(),
+            ..Link::default()
+        };
+        let findings = reached(leaf.clone(), link);
+        let card = found(&findings, "chain");
+        let built = card.details.iter().find(|d| d.label == "Windows built 3");
+        (
+            card.status,
+            card.summary.clone(),
+            built.map(|d| d.value.clone()),
+        )
+    };
+
+    let whole = chain(vec![leaf.clone(), middle.clone()]);
+    assert_eq!(whole.0, Status::Info);
+    assert_eq!(whole.1, "2 sent, 3 in the chain");
+    assert_eq!(whole.2.as_deref(), Some("root · trusted root"));
+
+    let short = chain(vec![leaf.clone()]);
+    assert_eq!(short.0, Status::Warning);
+    assert_eq!(short.1, "The server left out a certificate");
+}
+
+#[test]
+fn a_trusted_certificate_is_only_ok_when_revocation_was_checked() {
+    let run_with = |revocation| {
+        let mut fake = Fake::trusted(LEAF);
+        fake.revocation = revocation;
+        let report = check(&fake, "example.test", IN_DATE);
+        assert_eq!(
+            *fake.chains.borrow(),
+            [true],
+            "a trusted certificate is checked online"
+        );
+        report
+    };
+
+    let good = run_with(Revocation::Good);
+    assert_eq!(good.verdict.status, Status::Ok);
+    assert_eq!(
+        row(card(&good, "trust"), "Revocation").value,
+        "Checked, not revoked"
+    );
+
+    let revoked = run_with(Revocation::Revoked);
+    assert_eq!(revoked.verdict.status, Status::Risk);
+    assert_eq!(
+        revoked.verdict.headline,
+        "This certificate has been revoked."
+    );
+    assert_eq!(card(&revoked, "trust").summary, "Revoked");
+
+    let unknown = run_with(Revocation::Unknown);
+    assert_eq!(unknown.verdict.status, Status::Limited);
+    assert_eq!(card(&unknown, "trust").status, Status::Limited);
+    assert!(unknown.verdict.headline.contains("could not be checked"));
+}
+
+#[test]
+fn a_refused_certificate_is_never_looked_up_online() {
+    let fake = Fake::refused(LEAF, EXPIRED);
+    let report = check(&fake, "example.test", AFTER_EXPIRY);
+    assert_eq!(*fake.chains.borrow(), [false]);
+    assert!(
+        row(card(&report, "trust"), "Revocation")
+            .value
+            .starts_with("Not checked")
+    );
+}
+
+#[test]
+fn a_short_lived_certificate_is_not_pointed_out_too_early() {
+    let day = 86_400;
+    let validity = |life: i64, left: i64| {
+        let mut info = leaf();
+        info.not_before = IN_DATE - (life - left) * day;
+        info.not_after = IN_DATE + left * day;
+        found(&reached(info, Link::default()), "validity").status
+    };
+    // A third of 47 days is 15, and longer certificates keep the 30 day warning.
+    assert_eq!(validity(47, 20), Status::Ok);
+    assert_eq!(validity(47, 14), Status::Warning);
+    assert_eq!(validity(365, 29), Status::Warning);
+    assert_eq!(validity(365, 30), Status::Ok);
+}
+
+#[test]
+fn work_that_is_no_longer_wanted_is_not_waited_for() {
+    let started = Instant::now();
+    let slow = || thread::sleep(Duration::from_secs(5));
+    let stopped = wait(|| Some("The check was cancelled.".to_string()), slow);
+    assert_eq!(stopped, Err("The check was cancelled.".to_string()));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(wait(|| None, || 7), Ok(7));
 }
 
 // =========================
@@ -841,6 +1008,14 @@ fn long_name_lists_are_capped() {
 
 // Connects to public test servers that have a known certificate problem, to check the whole
 // path with Windows. Only a handshake is made. Run with: cargo test -- --ignored --nocapture
+#[cfg(windows)]
+fn windows() -> Windows {
+    Windows(Stop {
+        mine: CURRENT.load(Ordering::SeqCst),
+        deadline: Instant::now() + CHECK_LIMIT,
+    })
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore]
@@ -856,9 +1031,13 @@ fn checks_real_servers() {
             "This certificate has problems.",
         ),
         ("wrong.host.badssl.com", "This certificate has problems."),
+        (
+            "incomplete-chain.badssl.com",
+            "Certificate accepted by Windows, with points worth noting.",
+        ),
         ("nothing.invalid", "The server could not be found."),
     ] {
-        let report = run(&Windows, host, unix_now()).unwrap();
+        let report = run(&windows(), host, unix_now()).unwrap();
         println!(
             "{host}: {} | {}",
             report.verdict.headline,
@@ -874,33 +1053,13 @@ fn checks_real_servers() {
         }
         assert_eq!(report.verdict.headline, expect, "{host}");
     }
+    // Windows may already hold the answer, which refuses the certificate outright.
+    let revoked = run(&windows(), "revoked.badssl.com", unix_now()).unwrap();
+    println!("revoked.badssl.com: {}", revoked.verdict.headline);
+    assert_eq!(revoked.verdict.status, Status::Risk);
     // A private address is refused with no connection.
-    assert!(run(&Windows, "127.0.0.1", unix_now()).is_err());
-    assert!(run(&Windows, "localhost", unix_now()).is_err());
-}
-
-#[test]
-fn every_result_says_what_tenax_did_not_check() {
-    // Revocation is not checked and only one certificate is shown.
-    let accepted = check(&Fake::trusted(LEAF), "example.test", IN_DATE);
-    let note = card(&accepted, "trust").note.clone().unwrap();
-    assert!(note.contains("does not check whether a certificate has been revoked"));
-    assert!(note.contains("only the server's own certificate"));
-    // The accepted result never claims the website is safe, and says revocation was not checked.
-    assert!(!accepted.verdict.detail.contains("safe"));
-    assert!(card(&accepted, "trust").details.iter().any(|d| d.label == "Revocation" && d.value == "Not checked"));
-    assert!(
-        card(&accepted, "issuer")
-            .note
-            .as_deref()
-            .unwrap()
-            .contains("only the server's own certificate")
-    );
-
-    let refused = check(&Fake::refused(LEAF, EXPIRED), "example.test", AFTER_EXPIRY);
-    let note = card(&refused, "trust").note.clone().unwrap();
-    assert!(note.contains("does not check whether a certificate has been revoked"));
-    assert!(note.contains("only the server's own certificate"));
+    assert!(run(&windows(), "127.0.0.1", unix_now()).is_err());
+    assert!(run(&windows(), "localhost", unix_now()).is_err());
 }
 
 #[test]
