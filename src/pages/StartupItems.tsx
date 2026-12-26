@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown } from "lucide-react";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
+import AddToCase, { findingRows } from "../components/AddToCase";
 import FindingCard, { type Finding } from "../components/Finding";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
@@ -112,6 +113,18 @@ export default function StartupItems({ tool, onSend }: { tool: Tool; onSend: Sen
       {report && (
         <>
           <VerdictBlock verdict={report.verdict} />
+          <AddToCase
+            key={seconds}
+            source="Startup & Services"
+            title={report.verdict.headline}
+            rows={() => [
+              ...findingRows(report.findings),
+              ...report.items.map((item): [string, string] => [
+                VIEWS.find((option) => option.kind === item.kind)!.label,
+                [item.name, item.path, item.publisher, item.when, item.runs_as, !item.enabled && "Off", item.warned && "Check this"].filter(Boolean).join(" · "),
+              ]),
+            ]}
+          />
           <div className="findings">
             {report.findings.map((finding) => (
               <FindingCard key={finding.id} finding={finding} />

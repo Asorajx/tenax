@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
+import AddToCase, { findingRows } from "../components/AddToCase";
 import type { Finding } from "../components/Finding";
 import MessageResults, { type Attached, type MessageLink } from "../components/MessageResults";
 import MessageView, { type Mark, type Segment } from "../components/MessageView";
@@ -16,6 +17,7 @@ import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
 interface MessageReport {
   verdict: Verdict;
   findings: Finding[];
+  email: boolean;
   from: string | null;
   subject: boolean;
   segments: Segment[];
@@ -284,6 +286,17 @@ export default function MessageChecker({ tool, handoff, onHandoffUsed, onSendFil
         {state === "done" && report && (
           <>
             <VerdictBlock verdict={report.verdict} />
+            <AddToCase
+              source="Message Checker"
+              title={report.verdict.headline}
+              /* A whole email is kept as it is; other text is kept with what was found. */
+              email={report.email ? (checked.current ?? undefined) : undefined}
+              rows={() => [
+                ["Message", new TextDecoder().decode(checked.current ?? new Uint8Array())],
+                ["Result", report.verdict.detail],
+                ...findingRows(report.findings),
+              ]}
+            />
             <div className="message-layout">
               <MessageView
                 from={report.from}

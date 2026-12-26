@@ -4,6 +4,7 @@
 // case.rs      the case folder and its database, with no interface code
 // detect.rs    the detection rules
 // email.rs     reads a saved email
+// entry.rs     writes emails and tool results in the shape of a log entry
 // event.rs     reads the XML of one event and hides likely passwords
 // log.rs       exports and reads Windows event logs
 // report.rs    writes the report
@@ -12,6 +13,7 @@
 mod case;
 mod detect;
 mod email;
+mod entry;
 mod event;
 #[cfg(windows)]
 mod log;
@@ -186,6 +188,8 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
 fn read(path: &Path, each: &mut dyn FnMut(&str) -> bool) -> Option<String> {
     if has_extension(path, "eml") {
         email::read(path, each)
+    } else if has_extension(path, "tenax") {
+        entry::read(path, each)
     } else {
         log::read(path, each)
     }
@@ -243,6 +247,60 @@ pub async fn add_evidence(
             case::read_events(&folder, id, read)?;
         }
         view(&folder).map(Some)
+    })
+    .await
+}
+
+// Writes something another tool holds into the case and reads it, as one piece of evidence.
+#[cfg(windows)]
+fn keep(
+    folder: &Path,
+    name: &str,
+    source: &str,
+    timezone: String,
+    bytes: &[u8],
+) -> Result<CaseView, String> {
+    let original = format!("Added from {source}");
+    let origin = origin(timezone, String::new());
+    let id = case::collect(folder, name, &original, origin, |to| {
+        std::fs::write(to, bytes).map_err(|error| format!("It could not be saved. {error}"))
+    })?;
+    case::read_events(folder, id, read)?;
+    view(folder)
+}
+
+// Adds what a tool showed to the case.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn add_to_case(
+    folder: String,
+    source: String,
+    title: String,
+    fields: Vec<(String, String)>,
+    timezone: String,
+) -> Result<CaseView, String> {
+    work(move || {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis() as i64);
+        let entry = entry::result(&source, &title, fields, now)?;
+        let name = format!("{source}.tenax");
+        keep(&local(&folder)?, &name, &source, timezone, entry.as_bytes())
+    })
+    .await
+}
+
+// Adds the email that Message Checker was given, exactly as it was.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn add_email(
+    folder: String,
+    bytes: Vec<u8>,
+    timezone: String,
+) -> Result<CaseView, String> {
+    work(move || {
+        let folder = local(&folder)?;
+        keep(&folder, "Email.eml", "Message Checker", timezone, &bytes)
     })
     .await
 }
@@ -545,6 +603,14 @@ mod unsupported {
     }
     #[tauri::command]
     pub async fn save_report() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn add_to_case() -> Result<(), String> {
+        Err(MESSAGE.to_string())
+    }
+    #[tauri::command]
+    pub async fn add_email() -> Result<(), String> {
         Err(MESSAGE.to_string())
     }
 }

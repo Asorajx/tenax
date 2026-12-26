@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { compareSha256 } from "../app/hashCompare";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
+import AddToCase, { findingRows } from "../components/AddToCase";
 import type { Breakdown } from "../components/AddressBreakdown";
 import CopyButton from "../components/CopyButton";
 import FindingCard, { STATUSES, type Finding, type FindingStatus } from "../components/Finding";
@@ -260,6 +261,19 @@ export default function FileChecker({ tool, handoff, onHandoffUsed, location, on
                 <HashCompare key={report.sha256} sha256={report.sha256} />
               </dd>
             </dl>
+            <AddToCase
+              key={report.sha256}
+              source="File Checker"
+              title={`${report.name} · ${report.verdict.headline}`}
+              rows={() => [
+                ["File", report.name],
+                ["Really is", `${report.kind} · ${report.size}`],
+                ["SHA-256", report.sha256],
+                ["Result", report.verdict.detail],
+                ...findingRows(report.findings),
+                ...report.links.map((link): [string, string] => ["Link", link.url]),
+              ]}
+            />
             {report.opens && (
               <div className="message-places">
                 <button type="button" className="button" onClick={() => openIn(report.opens === "qr" ? "qr-check" : "message-check")}>

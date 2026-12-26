@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
+import AddToCase, { findingRows } from "../components/AddToCase";
 import FindingCard, { type Finding } from "../components/Finding";
 import ToolPage from "../components/ToolPage";
 import VerdictBlock, { type Verdict } from "../components/VerdictBlock";
@@ -129,6 +130,17 @@ export default function IntegrityWatch({ tool, onSend }: IntegrityWatchProps) {
         <>
           <VerdictBlock verdict={report.verdict} />
           <p className="connections-sub">List saved {new Date(report.taken * 1000).toLocaleString()}</p>
+          <AddToCase
+            key={`${report.folder}-${seconds}`}
+            source="Integrity Watch"
+            title={`${report.folder} · ${report.verdict.headline}`}
+            rows={() => [
+              ["Folder", report.folder],
+              ["List saved", new Date(report.taken * 1000).toISOString()],
+              ...findingRows(report.findings),
+              ...report.changes.map((item): [string, string] => [KINDS[item.kind], item.path]),
+            ]}
+          />
           <div className="findings">
             {report.findings.map((finding) => (
               <FindingCard key={finding.id} finding={finding} />

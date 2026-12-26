@@ -88,6 +88,8 @@ pub fn run() {
             investigate::write_case,
             investigate::mark_event,
             investigate::save_report,
+            investigate::add_to_case,
+            investigate::add_email,
             encrypt::pick_file,
             encrypt::encrypt_file,
             encrypt::decrypt_file,

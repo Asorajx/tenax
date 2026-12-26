@@ -238,6 +238,8 @@ pub fn summary(event: &Event) -> String {
             get(&["Sender address", "From"]),
             get(&["Subject"])
         ),
+        // A result added from another tool.
+        (0, _) => format!("{provider}: {}", get(&["Title"])),
         (4104, "Microsoft-Windows-PowerShell") => {
             format!("PowerShell script: {}", get(&["ScriptBlockText"]))
         }

@@ -1,50 +1,23 @@
-// Reads a saved email into the case as one entry on the timeline. It is written in the same shape
-// as a log entry, so search, marks, indicators and the report work on it too. Nothing in the email
-// is opened, followed or run.
+// Reads a saved email into the case as one entry on the timeline. Nothing in the email is opened,
+// followed or run.
 
-use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::report;
+use super::entry;
 use crate::message_check::{self, Facts};
 
 // Message Checker's own limit.
 const MAX_BYTES: u64 = 10_000_000;
 
-fn escaped(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\'', "&apos;")
-}
-
-fn entry(facts: &Facts, now: i64) -> String {
-    let time = report::date(facts.time.unwrap_or(now))
-        .replacen(' ', "T", 1)
-        .replace(" UTC", "Z");
-    let mut fields = String::new();
+fn entry_of(facts: &Facts, now: i64) -> String {
+    let mut fields = facts.fields.clone();
     if facts.time.is_none() {
-        fields.push_str(
-            "<Data Name='Date'>None given. Placed at the time the email was added.</Data>",
-        );
+        let note = "None given. Placed at the time the email was added.";
+        fields.insert(0, ("Date".to_string(), note.to_string()));
     }
-    for (name, value) in &facts.fields {
-        let _ = write!(
-            fields,
-            "<Data Name='{}'>{}</Data>",
-            escaped(name),
-            escaped(value)
-        );
-    }
-    format!(
-        "<Event><System><Provider Name='Email'/><EventID>0</EventID><Level>0</Level>\
-         <TimeCreated SystemTime='{time}'/><EventRecordID>1</EventRecordID>\
-         <Channel>Email</Channel><Computer></Computer></System>\
-         <EventData>{fields}</EventData></Event>"
-    )
+    entry::write("Email", facts.time.unwrap_or(now), &fields)
 }
 
 // Hands the email to the case. Returns why it could not be read, if it could not.
@@ -62,7 +35,7 @@ pub fn read(path: &Path, each: &mut dyn FnMut(&str) -> bool) -> Option<String> {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |time| time.as_millis() as i64);
-            each(&entry(&facts, now));
+            each(&entry_of(&facts, now));
             None
         }
         Ok(Err(problem)) => Some(problem),
@@ -101,7 +74,7 @@ abc\r\n\
     #[test]
     fn an_email_becomes_one_entry() {
         let facts = message_check::facts(SCAM.as_bytes()).unwrap();
-        let found = event::parse(&entry(&facts, 0)).unwrap();
+        let found = event::parse(&entry_of(&facts, 0)).unwrap();
         // The sender's own date, in UTC.
         assert_eq!(found.time, 1_767_313_800_000);
         assert_eq!((found.code, found.channel.as_str()), (0, "Email"));

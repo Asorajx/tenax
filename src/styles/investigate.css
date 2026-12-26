@@ -233,3 +233,13 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.case-add p {
+  margin: 0 0 var(--space-2);
+}
+
+.case-preview {
+  max-height: 260px;
+  margin: 0 0 var(--space-2);
+  overflow: auto;
+}

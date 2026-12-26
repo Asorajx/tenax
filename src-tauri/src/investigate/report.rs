@@ -127,9 +127,14 @@ pub fn html(report: &Report) -> String {
     }
     for item in &report.marked {
         let _ = write!(out, "<h3>{}</h3><dl>", text(&item.summary));
-        // Only an email has no event number, and its time is the sender's claim.
+        // Emails and tool results have no event number. An email's time is the sender's claim.
         if item.code == 0 {
-            row(&mut out, "Sender's date", &date(item.time));
+            let label = if item.summary.starts_with("Email from ") {
+                "Sender's date"
+            } else {
+                "Added to case"
+            };
+            row(&mut out, label, &date(item.time));
         } else {
             row(&mut out, "Time", &date(item.time));
             row(&mut out, "Event", &item.code.to_string());

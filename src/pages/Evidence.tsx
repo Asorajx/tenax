@@ -220,7 +220,7 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
               <p className="connections-sub">
                 {size(item.size)} · added {when(item.added)}
               </p>
-              {item.events !== null && !item.name.toLowerCase().endsWith(".eml") && (
+              {item.events !== null && !/\.(eml|tenax)$/i.test(item.name) && (
                 <p className="connections-sub">
                   {item.events.toLocaleString()} events
                   {item.first !== null && item.last !== null && ` · ${when(item.first / 1000)} to ${when(item.last / 1000)}`}
@@ -259,7 +259,7 @@ export default function Evidence({ tool, openCase, onOpenCase, onShowCases }: Ev
               <div className="message-places">
                 {item.events !== null && item.events > 0 && (
                   <button type="button" className="button button-small" aria-expanded={showing === item.id} onClick={() => setShowing(showing === item.id ? null : item.id)}>
-                    {item.name.toLowerCase().endsWith(".eml") ? (showing === item.id ? "Hide email" : "Show email") : showing === item.id ? "Hide events" : "Show events"}
+                    {showing === item.id ? "Hide" : "Show"} {/\.eml$/i.test(item.name) ? "email" : /\.tenax$/i.test(item.name) ? "result" : "events"}
                   </button>
                 )}
                 {item.events === null && /\.(evtx|eml)$/i.test(item.name) && (

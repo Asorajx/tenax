@@ -8,6 +8,7 @@ import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
 import Alerts from "./pages/Alerts";
 import Report from "./pages/Report";
+import { CaseContext } from "./app/caseContext";
 import Cases from "./pages/Cases";
 import Connections from "./pages/Connections";
 import DnsLookup from "./pages/DnsLookup";
@@ -302,7 +303,7 @@ export default function App() {
         settingsTab={settingsTab}
         onSettingsTabChange={setSettingsTab}
       >
-        {pages}
+        <CaseContext.Provider value={{ openCase, onOpenCase: setOpenCase }}>{pages}</CaseContext.Provider>
       </FloatingShell>
       <FindBar />
     </>
