@@ -48,12 +48,15 @@ interface FileCheckerProps {
   /* A file sent from another tool, such as an email attachment. */
   handoff: { file: File } | null;
   onHandoffUsed: () => void;
+  /* Where a file is, sent from a Protect tool. */
+  location: { value: string } | null;
+  onLocationUsed: () => void;
   onSendFile: (tool: string, file: File) => void;
   /* Sends a link to the URL Checker. It is only given when the URL Checker is ready. */
   onAnalyseUrl?: (url: string) => void;
 }
 
-export default function FileChecker({ tool, handoff, onHandoffUsed, onSendFile, onAnalyseUrl }: FileCheckerProps) {
+export default function FileChecker({ tool, handoff, onHandoffUsed, location, onLocationUsed, onSendFile, onAnalyseUrl }: FileCheckerProps) {
   const [state, setState] = useState<CheckState>("idle");
   const [report, setReport] = useState<FileReport | null>(null);
   const [error, setError] = useState("");
@@ -121,6 +124,28 @@ export default function FileChecker({ tool, handoff, onHandoffUsed, onSendFile, 
     void check(handoff.file);
     onHandoffUsed();
   }, [handoff]);
+
+  /* A file another tool points to is read by the backend, which can also check its signature. */
+  async function checkAt(path: string) {
+    const mine = ++latest.current;
+    source.current = null;
+    setReport(null);
+    setState("loading");
+    try {
+      const result = await invoke<FileReport>("check_file_at", { path });
+      if (mine === latest.current) show(result);
+    } catch (reason) {
+      if (mine === latest.current) fail(reason);
+    }
+  }
+
+  const followed = useRef<object | null>(null);
+  useEffect(() => {
+    if (!location || followed.current === location) return;
+    followed.current = location;
+    void checkAt(location.value);
+    onLocationUsed();
+  }, [location]);
 
   function openIn(target: string) {
     if (source.current) onSendFile(target, source.current);

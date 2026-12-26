@@ -42,7 +42,9 @@ const VIEWS = [
 ] as const;
 
 /* Nothing is read until the button is pressed. */
-export default function StartupItems({ tool }: { tool: Tool }) {
+type Send = (tool: string, value: string) => void;
+
+export default function StartupItems({ tool, onSend }: { tool: Tool; onSend: Send }) {
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<StartupReport | null>(null);
   const [view, setView] = useState<Item["kind"]>("startup");
@@ -155,7 +157,7 @@ export default function StartupItems({ tool }: { tool: Tool }) {
           <ul className="connections-list">
             {shown.slice(0, limit).map((item, index) => (
               <li key={`${view}-${item.name}-${index}`}>
-                <Row item={item} />
+                <Row item={item} onSend={onSend} />
               </li>
             ))}
           </ul>
@@ -182,7 +184,7 @@ export default function StartupItems({ tool }: { tool: Tool }) {
    One Item
    ========================= */
 
-function Row({ item }: { item: Item }) {
+function Row({ item, onSend }: { item: Item; onSend: Send }) {
   return (
     <details>
       <summary>
@@ -207,6 +209,16 @@ function Row({ item }: { item: Item }) {
             {note}
           </p>
         ))}
+        {item.path && (
+          <div className="message-places">
+            <button type="button" className="button button-small" onClick={() => onSend("permissions", item.path!)}>
+              Permissions
+            </button>
+            <button type="button" className="button button-small" onClick={() => onSend("file-check", item.path!)}>
+              Check file
+            </button>
+          </div>
+        )}
       </div>
     </details>
   );

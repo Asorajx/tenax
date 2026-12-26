@@ -286,6 +286,13 @@ function ProgramRows({ program, rows, view, udpOpen, onSend }: ProgramRowsProps)
               </>
             )}
           </p>
+          {program.path && (
+            <div className="message-places">
+              <button type="button" className="button button-small" onClick={() => onSend("file-check", program.path!)}>
+                Check file
+              </button>
+            </div>
+          )}
           {(program.signature === "signed" || program.signature === "windows") && (
             <p className="connections-sub">Checked offline, so a withdrawn certificate is not noticed.</p>
           )}

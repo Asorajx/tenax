@@ -209,10 +209,9 @@ export default function App() {
         />
       );
     }
-    if (tool?.id === "message-check" || tool?.id === "file-check") {
-      const Checker = tool.id === "message-check" ? MessageChecker : FileChecker;
+    if (tool?.id === "message-check") {
       return (
-        <Checker
+        <MessageChecker
           tool={tool}
           handoff={fileFor(tool.id)}
           onHandoffUsed={clearFileHandoff}
@@ -221,12 +220,33 @@ export default function App() {
         />
       );
     }
+    if (tool?.id === "file-check") {
+      return (
+        <FileChecker
+          tool={tool}
+          handoff={fileFor(tool.id)}
+          onHandoffUsed={clearFileHandoff}
+          location={handoff?.tool === "file-check" ? handoff : null}
+          onLocationUsed={clearHandoff}
+          onSendFile={sendFile}
+          onAnalyseUrl={analyseUrl}
+        />
+      );
+    }
     if (tool?.id === "password-check") return <PasswordCheck tool={tool} active={id === page} />;
     if (tool?.id === "password-generator") return <PasswordGenerator tool={tool} active={id === page} />;
-    if (tool?.id === "startup-items") return <StartupItems tool={tool} />;
+    if (tool?.id === "startup-items") return <StartupItems tool={tool} onSend={sendTo} />;
     if (tool?.id === "encrypt-files") return <EncryptFiles tool={tool} active={id === page} />;
-    if (tool?.id === "integrity-watch") return <IntegrityWatch tool={tool} />;
-    if (tool?.id === "permissions") return <Permissions tool={tool} />;
+    if (tool?.id === "integrity-watch") return <IntegrityWatch tool={tool} onSend={sendTo} />;
+    if (tool?.id === "permissions") {
+      return (
+        <Permissions
+          tool={tool}
+          handoff={handoff?.tool === "permissions" ? handoff : null}
+          onHandoffUsed={clearHandoff}
+        />
+      );
+    }
     if (tool?.id === "windows-security") return <WindowsSecurity tool={tool} focus={focusFinding} onFocused={clearFocusFinding} />;
     return null;
   }

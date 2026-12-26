@@ -54,6 +54,7 @@ pub fn run() {
             message_check::message_file,
             file_check::check_file,
             file_check::choose_file,
+            file_check::check_file_at,
             ip_info::inspect_ip,
             ip_info::lookup_ip_owner,
             ip_info::reverse_dns,

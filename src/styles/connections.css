@@ -51,6 +51,11 @@
   grid-column: 1 / -1;
 }
 
+.permission-send {
+  justify-self: start;
+  margin-top: var(--space-1);
+}
+
 .encrypt-path {
   min-width: 0;
   overflow-wrap: anywhere;

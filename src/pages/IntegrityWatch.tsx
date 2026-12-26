@@ -24,7 +24,12 @@ interface IntegrityReport {
   taken: number;
 }
 
-export default function IntegrityWatch({ tool }: { tool: Tool }) {
+interface IntegrityWatchProps {
+  tool: Tool;
+  onSend: (tool: string, value: string) => void;
+}
+
+export default function IntegrityWatch({ tool, onSend }: IntegrityWatchProps) {
   const [folder, setFolder] = useState("");
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<IntegrityReport | null>(null);
@@ -135,6 +140,15 @@ export default function IntegrityWatch({ tool }: { tool: Tool }) {
               <li key={item.path} className="permission">
                 <code>{item.path}</code>
                 <span>{KINDS[item.kind]}</span>
+                {(item.kind === "changed" || item.kind === "added") && (
+                  <button
+                    type="button"
+                    className="button button-small permission-send"
+                    onClick={() => onSend("file-check", `${report.folder.replace(/\\$/, "")}\\${item.path}`)}
+                  >
+                    Check file
+                  </button>
+                )}
               </li>
             ))}
           </ul>

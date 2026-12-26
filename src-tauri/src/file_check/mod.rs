@@ -164,6 +164,29 @@ pub async fn choose_file(window: tauri::WebviewWindow) -> Result<Option<FileRepo
     .map_err(|_| "Tenax could not check this file.".to_string())?
 }
 
+// Called from the interface with invoke("check_file_at") for a file another tool points to.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn check_file_at(path: String) -> Result<FileReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = crate::permissions::reader::local_path(&path)?;
+        let metadata = std::fs::metadata(&path).map_err(|_| "Tenax could not read this file.")?;
+        if crate::integrity::scan::online_only(&metadata) {
+            return Err("That file is only online. Download it first.".to_string());
+        }
+        check_path(&path)
+    })
+    .await
+    .map_err(|_| "Tenax could not check this file.".to_string())?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn check_file_at(path: String) -> Result<FileReport, String> {
+    let _ = path;
+    Err("Checking a file by its location only runs on Windows.".to_string())
+}
+
 #[cfg(not(windows))]
 #[tauri::command]
 pub async fn choose_file() -> Result<Option<FileReport>, String> {

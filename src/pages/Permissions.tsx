@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
@@ -29,7 +29,14 @@ interface PermissionReport {
   folder: boolean;
 }
 
-export default function Permissions({ tool }: { tool: Tool }) {
+interface PermissionsProps {
+  tool: Tool;
+  /* A location sent from another tool. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
+}
+
+export default function Permissions({ tool, handoff, onHandoffUsed }: PermissionsProps) {
   const [path, setPath] = useState("");
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<PermissionReport | null>(null);
@@ -57,6 +64,16 @@ export default function Permissions({ tool }: { tool: Tool }) {
     }
     setLoading(false);
   }
+
+  /* A location sent from another tool is read at once, which changes and sends nothing. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    change(handoff.value);
+    void check(handoff.value);
+    onHandoffUsed();
+  }, [handoff]);
 
   async function choose() {
     try {
