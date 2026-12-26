@@ -568,6 +568,10 @@ summary.finding-header:hover .finding-chevron {
   text-align: right;
 }
 
+.finding-row-action {
+  margin-left: var(--space-3);
+}
+
 /* A filled dot means on, a hollow one means off. Items that are neither get no dot. */
 .finding-dot[data-active] {
   justify-self: center;

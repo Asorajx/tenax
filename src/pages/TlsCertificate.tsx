@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
@@ -18,13 +18,23 @@ const MAX_LENGTH = 2048;
 interface TlsReport {
   verdict: Verdict;
   findings: Finding[];
+  host: string | null;
+  address: string | null;
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
 
-/* A check only ever runs when Check is pressed. Nothing else starts one, and no other tool */
-/* hands an address to this page, because a check connects to the server. */
-export default function TlsCertificate({ tool }: { tool: Tool }) {
+interface TlsCertificateProps {
+  tool: Tool;
+  /* A host name sent from another Network tool. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
+  onSend: (tool: string, value: string) => void;
+}
+
+/* A check only ever runs when Check is pressed. A name sent from another tool only fills the box, */
+/* because a check connects to the server. */
+export default function TlsCertificate({ tool, handoff, onHandoffUsed, onSend }: TlsCertificateProps) {
   const { enabled } = useNetwork();
   const [host, setHost] = useState("");
   const [state, setState] = useState<CheckState>("idle");
@@ -43,6 +53,15 @@ export default function TlsCertificate({ tool }: { tool: Tool }) {
     if (state === "loading") latest.current++;
     if (state !== "idle") setState("idle");
   }
+
+  /* The same handoff is never handled twice. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    changeHost(handoff.value);
+    onHandoffUsed();
+  }, [handoff]);
 
   /* Asks the Rust backend to connect and read the certificate. */
   async function checkCertificate() {
@@ -107,6 +126,18 @@ export default function TlsCertificate({ tool }: { tool: Tool }) {
       {state === "done" && report && (
         <>
           <VerdictBlock verdict={report.verdict} />
+          <div className="message-places">
+            {report.host && (
+              <button type="button" className="button button-small" onClick={() => onSend("dns-lookup", report.host!)}>
+                DNS Lookup
+              </button>
+            )}
+            {report.address && (
+              <button type="button" className="button button-small" onClick={() => onSend("ip-info", report.address!)}>
+                IP Information
+              </button>
+            )}
+          </div>
           <div className="findings">
             {report.findings.map((finding) => (
               <FindingCard key={finding.id} finding={finding} />

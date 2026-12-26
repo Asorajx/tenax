@@ -94,9 +94,11 @@ interface FindingCardProps {
   onAnalyseUrl?: (url: string) => void;
   /* Opens a card that would otherwise be folded to one row, for a card whose details are the point. */
   expanded?: boolean;
+  /* A button for one row, such as looking an address up in another tool. */
+  rowAction?: (detail: FindingDetail) => { label: string; onClick: () => void } | null;
 }
 
-export default function FindingCard({ finding, link, onAnalyseUrl, expanded }: FindingCardProps) {
+export default function FindingCard({ finding, link, onAnalyseUrl, expanded, rowAction }: FindingCardProps) {
   const status = STATUSES[finding.status];
   /* A check with nothing wrong and nothing to switch on or off is folded to one row. Anything that */
   /* needs a look, has something to do, shows on and off states, or lists links stays open. */
@@ -126,7 +128,14 @@ export default function FindingCard({ finding, link, onAnalyseUrl, expanded }: F
             <li key={`${detail.label}-${index}`}>
               <span className="finding-dot" data-active={detail.active} aria-hidden="true" />
               <span>{detail.label}</span>
-              <span className="finding-value">{detail.value}</span>
+              <span className="finding-value">
+                {detail.value}
+                {rowAction?.(detail) && (
+                  <button type="button" className="button button-small finding-row-action" onClick={rowAction(detail)!.onClick}>
+                    {rowAction(detail)!.label}
+                  </button>
+                )}
+              </span>
               {detail.reason && <span className="finding-reason">{detail.reason}</span>}
             </li>
           ))}

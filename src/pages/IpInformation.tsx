@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
@@ -65,10 +65,17 @@ function Source({
   );
 }
 
+interface IpInformationProps {
+  tool: Tool;
+  /* An address sent from another Network tool. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
+}
+
 /* Only the address type is worked out when Inspect is pressed, and it is worked out on this PC. */
 /* The other two lookups send the address somewhere, so each has its own button. The one that */
 /* goes to an outside service asks for a second, explicit click that names the service. */
-export default function IpInformation({ tool }: { tool: Tool }) {
+export default function IpInformation({ tool, handoff, onHandoffUsed }: IpInformationProps) {
   const { enabled } = useNetwork();
   const [address, setAddress] = useState("");
   const [state, setState] = useState<CheckState>("idle");
@@ -94,8 +101,8 @@ export default function IpInformation({ tool }: { tool: Tool }) {
   }
 
   /* Reads the address on this PC. Nothing is sent anywhere. */
-  async function inspect() {
-    if (!address.trim() || state === "loading") return;
+  async function inspect(value = address) {
+    if (!value.trim() || state === "loading") return;
     const mine = ++latest.current;
     setReverse(NOT_ASKED);
     setOwner(NOT_ASKED);
@@ -103,7 +110,7 @@ export default function IpInformation({ tool }: { tool: Tool }) {
     setState("loading");
     const started = performance.now();
     try {
-      const result = await invoke<IpReport>("inspect_ip", { address });
+      const result = await invoke<IpReport>("inspect_ip", { address: value });
       if (mine !== latest.current) return;
       setReport(result);
       setSeconds((performance.now() - started) / 1000);
@@ -114,6 +121,17 @@ export default function IpInformation({ tool }: { tool: Tool }) {
       setState("error");
     }
   }
+
+  /* An address sent from another tool is inspected at once, which sends nothing. The two lookups */
+  /* still wait for their own buttons. The same handoff is never handled twice. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    changeAddress(handoff.value);
+    void inspect(handoff.value);
+    onHandoffUsed();
+  }, [handoff]);
 
   /* Runs one optional lookup for the address Tenax read, and keeps its card. */
   async function runLookup(command: string, set: (lookup: Lookup) => void) {
@@ -154,7 +172,7 @@ export default function IpInformation({ tool }: { tool: Tool }) {
         className="field"
         onSubmit={(event) => {
           event.preventDefault();
-          inspect();
+          void inspect();
         }}
       >
         <input

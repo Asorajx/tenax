@@ -42,6 +42,8 @@ const MAX_LABEL: usize = 63;
 pub struct DnsReport {
     pub verdict: Verdict,
     pub findings: Vec<Finding>,
+    // The name that was asked about, to hand to another tool.
+    pub name: String,
 }
 
 // =========================
@@ -180,7 +182,11 @@ fn run(resolver: &dyn Resolver, input: &str) -> Result<DnsReport, String> {
             started,
         ),
     );
-    Ok(DnsReport { verdict, findings })
+    Ok(DnsReport {
+        verdict,
+        findings,
+        name,
+    })
 }
 
 // Called from the interface with invoke("lookup_dns", { domain }).

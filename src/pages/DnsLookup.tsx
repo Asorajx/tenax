@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Tool } from "../app/tools";
 import ActivityLog from "../components/ActivityLog";
-import FindingCard, { type Finding } from "../components/Finding";
+import FindingCard, { type Finding, type FindingDetail } from "../components/Finding";
 import NetworkNotice from "../components/NetworkNotice";
 import ToolPage from "../components/ToolPage";
 import { useNetwork } from "../app/network";
@@ -18,13 +18,22 @@ const MAX_LENGTH = 2048;
 interface DnsReport {
   verdict: Verdict;
   findings: Finding[];
+  name: string;
 }
 
 type CheckState = "idle" | "loading" | "done" | "error";
 
-/* A lookup only ever runs when Look up is pressed. Nothing else starts one, and no other tool */
-/* hands an address to this page, because a lookup sends the domain name over the network. */
-export default function DnsLookup({ tool }: { tool: Tool }) {
+interface DnsLookupProps {
+  tool: Tool;
+  /* A name sent from another Network tool. */
+  handoff: { value: string } | null;
+  onHandoffUsed: () => void;
+  onSend: (tool: string, value: string) => void;
+}
+
+/* A lookup only ever runs when Look up is pressed. A name sent from another tool only fills the */
+/* box, because a lookup sends the domain name over the network. */
+export default function DnsLookup({ tool, handoff, onHandoffUsed, onSend }: DnsLookupProps) {
   const { enabled } = useNetwork();
   const [domain, setDomain] = useState("");
   const [state, setState] = useState<CheckState>("idle");
@@ -42,6 +51,21 @@ export default function DnsLookup({ tool }: { tool: Tool }) {
     setDomain(next);
     if (state === "loading") latest.current++;
     if (state !== "idle") setState("idle");
+  }
+
+  /* The same handoff is never handled twice. */
+  const handled = useRef<object | null>(null);
+  useEffect(() => {
+    if (!handoff || handled.current === handoff) return;
+    handled.current = handoff;
+    changeDomain(handoff.value);
+    onHandoffUsed();
+  }, [handoff]);
+
+  /* An address row can be opened in IP Information. Its value is the address, then how long it lasts. */
+  function addressAction(detail: FindingDetail) {
+    if (detail.label !== "IPv4" && detail.label !== "IPv6") return null;
+    return { label: "IP Information", onClick: () => onSend("ip-info", detail.value.split(" ")[0]) };
   }
 
   /* Asks the Rust backend to look the name up with this PC's DNS server. */
@@ -105,9 +129,20 @@ export default function DnsLookup({ tool }: { tool: Tool }) {
       {state === "done" && report && (
         <>
           <VerdictBlock verdict={report.verdict} />
+          <div className="message-places">
+            <button type="button" className="button button-small" onClick={() => onSend("tls-check", report.name)}>
+              TLS Certificate
+            </button>
+          </div>
+          {/* The addresses and mail servers are the answers most often wanted, so they start open. */}
           <div className="findings">
             {report.findings.map((finding) => (
-              <FindingCard key={finding.id} finding={finding} />
+              <FindingCard
+                key={finding.id}
+                finding={finding}
+                expanded={finding.id === "addresses" || finding.id === "mail"}
+                rowAction={finding.id === "addresses" ? addressAction : undefined}
+              />
             ))}
           </div>
           <ActivityLog

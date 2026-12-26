@@ -49,6 +49,10 @@ const MAX_ADDRESSES: usize = 2;
 pub struct TlsReport {
     pub verdict: Verdict,
     pub findings: Vec<Finding>,
+    // The host name and the address connected to, to hand to another tool. No name is given when an
+    // address was typed.
+    pub host: Option<String>,
+    pub address: Option<String>,
 }
 
 // What is needed from the outside: looking a name up, and making a handshake. Windows does both
@@ -264,7 +268,12 @@ fn finish(
     if let Some(first) = findings.first_mut() {
         first.steps = steps;
     }
-    TlsReport { verdict, findings }
+    TlsReport {
+        verdict,
+        findings,
+        host: host.parse::<IpAddr>().is_err().then(|| host.to_string()),
+        address: address.map(|ip| ip.to_string()),
+    }
 }
 
 fn unix_now() -> i64 {
