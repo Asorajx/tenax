@@ -78,8 +78,8 @@ pub fn build(outcome: &Result<Option<u64>, String>) -> Finding {
             Status::Info,
             "Not found in known breaches".to_string(),
             Some(
-                "Not being listed does not make a password strong. \
-                 Check it on the Password Strength page too.",
+                "Not being listed does not make a password strong, \
+                 so check its guessing time too.",
             ),
             vec![detail("Checked against", "Have I Been Pwned")],
         ),

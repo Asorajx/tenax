@@ -8,14 +8,12 @@ import { MAX_LENGTH } from "../app/passwordAnalysis";
 interface PasswordFieldProps {
   value: string;
   onChange: (value: string) => void;
-  /* Called when Enter is pressed. */
-  onSubmit?: () => void;
   /* Buttons shown after the field, such as Check. */
   children?: ReactNode;
 }
 
 /* A password box with a show button and a Clear button, shared by the password tools. */
-export default function PasswordField({ value, onChange, onSubmit, children }: PasswordFieldProps) {
+export default function PasswordField({ value, onChange, children }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
 
   /* An emptied box goes back to hiding what is typed. */
@@ -24,13 +22,8 @@ export default function PasswordField({ value, onChange, onSubmit, children }: P
   }, [value]);
 
   return (
-    <form
-      className="field"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit?.();
-      }}
-    >
+    /* Enter does nothing, so a password is never sent by accident. */
+    <form className="field" onSubmit={(event) => event.preventDefault()}>
       <input
         type={visible ? "text" : "password"}
         value={value}

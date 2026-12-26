@@ -6,7 +6,6 @@ import { ALL_TOOLS } from "./app/tools";
 import FindBar from "./components/FindBar";
 import FloatingShell from "./components/floating/FloatingShell";
 import Connections from "./pages/Connections";
-import BreachedPasswords from "./pages/BreachedPasswords";
 import DnsLookup from "./pages/DnsLookup";
 import IpInformation from "./pages/IpInformation";
 import MessageChecker from "./pages/MessageChecker";
@@ -15,7 +14,8 @@ import FileChecker from "./pages/FileChecker";
 import SubnetCalculator from "./pages/SubnetCalculator";
 import TlsCertificate from "./pages/TlsCertificate";
 import HomeMinimal from "./pages/HomeMinimal";
-import PasswordStrength from "./pages/PasswordStrength";
+import PasswordCheck from "./pages/PasswordCheck";
+import PasswordGenerator from "./pages/PasswordGenerator";
 import QrChecker from "./pages/QrChecker";
 import Settings from "./pages/Settings";
 import UrlChecker from "./pages/UrlChecker";
@@ -217,13 +217,8 @@ export default function App() {
         />
       );
     }
-    if (tool?.id === "password-breach") return <BreachedPasswords tool={tool} active={id === page} onCheckStrength={(password) => sendTo("password-strength", password)} />;
-    if (tool?.id === "password-strength") return <PasswordStrength
-          tool={tool}
-          active={id === page}
-          handoff={handoff?.tool === "password-strength" ? handoff : null}
-          onHandoffUsed={clearHandoff}
-        />;
+    if (tool?.id === "password-check") return <PasswordCheck tool={tool} active={id === page} />;
+    if (tool?.id === "password-generator") return <PasswordGenerator tool={tool} active={id === page} />;
     if (tool?.id === "windows-security") return <WindowsSecurity tool={tool} focus={focusFinding} onFocused={clearFocusFinding} />;
     return null;
   }

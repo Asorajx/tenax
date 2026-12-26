@@ -11,7 +11,7 @@ import { WORKSPACES } from "../app/workspaces";
 const PRIVACY = [
   {
     title: "On this device",
-    text: "Password Strength, URL Checker, QR Code Checker, Message Checker and Windows Security do not send what you give them over the network. The URL Checker never opens the address.",
+    text: "Password Generator, the strength part of Password Check, URL Checker, QR Code Checker, Message Checker and Windows Security do not send what you give them over the network. The URL Checker never opens the address.",
   },
   {
     title: "DNS queries",
@@ -23,7 +23,7 @@ const PRIVACY = [
   },
   {
     title: "External services",
-    text: "Breached Passwords sends only the first 5 characters of the password's hash to Have I Been Pwned, never the password. IP Information sends a public address to ipinfo.io, only after you confirm. Both services can see this PC's public IP address and may log requests.",
+    text: "Password Check sends only the first 5 characters of the password's hash to Have I Been Pwned, never the password, and only when you press Check breaches. IP Information sends a public address to ipinfo.io, only after you confirm. Both services can see this PC's public IP address and may log requests.",
   },
   {
     title: "Network access",
@@ -31,7 +31,7 @@ const PRIVACY = [
   },
   {
     title: "Data storage",
-    text: "Tenax saves only your theme and log tab choices. What you enter, results and recent activity stay in memory until the app is closed. Passwords are cleared when you leave their page.",
+    text: "Tenax saves only your theme and log tab choices. What you enter, results and recent activity stay in memory until the app is closed. Passwords are cleared when you leave their page. A copied password is kept out of clipboard history and cleared after 60 seconds, or when Tenax closes.",
   },
 ];
 
@@ -81,6 +81,11 @@ export default function About() {
             </div>
           ))}
         </dl>
+      </section>
+
+      <section>
+        <h2>Credits</h2>
+        <p>Passphrase words: EFF Long Wordlist by the Electronic Frontier Foundation, CC BY 4.0.</p>
       </section>
 
       {version && (

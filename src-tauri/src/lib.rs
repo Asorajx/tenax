@@ -12,6 +12,8 @@ mod message_check;
 mod my_network;
 mod network;
 mod qr_scam;
+#[cfg(windows)]
+mod secret_clipboard;
 mod subnet;
 mod tls_check;
 mod url_check;
@@ -56,6 +58,7 @@ pub fn run() {
             network::network_access,
             network::set_network_access,
             qr_scam::check_qr,
+            secret_clipboard::copy_secret,
             url_check::check_url,
             connections::check_connections,
             my_network::check_my_network,
@@ -69,6 +72,13 @@ pub fn run() {
             windows_security::check_windows_security,
             windows_security::settings::open_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, event| {
+            // A copied password does not stay on the clipboard after Tenax closes.
+            #[cfg(windows)]
+            if let tauri::RunEvent::Exit = event {
+                secret_clipboard::clear();
+            }
+        });
 }

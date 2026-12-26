@@ -1,4 +1,4 @@
-// Breached Passwords check: finds out whether a password appears in known data breaches.
+// Breach check for Password Check: finds out whether a password appears in known data breaches.
 //
 // The password is hashed on this PC. Only the first 5 characters of the hash are sent to
 // Have I Been Pwned, which returns every hash that starts the same way. The rest of the
